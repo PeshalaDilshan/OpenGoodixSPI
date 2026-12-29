@@ -26,7 +26,7 @@ load: modules
 unload:
 	sudo rmmod $(MODULE_NAME) 2>/dev/null || true
 
-sign:
+sign: modules
 	@test -n "$(SIGNING_KEY)" -a -n "$(SIGNING_CERT)" || \
 		(echo "Set SIGNING_KEY and SIGNING_CERT to your module signing key/certificate." >&2; exit 2)
 	$(KERNEL_DIR)/scripts/sign-file sha256 $(SIGNING_KEY) $(SIGNING_CERT) $(MODULE_NAME).ko
