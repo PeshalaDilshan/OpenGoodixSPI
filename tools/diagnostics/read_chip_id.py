@@ -85,9 +85,10 @@ def main() -> int:
         parser.error("--timeout must be positive")
 
     try:
-        fd = os.open(args.device, os.O_RDWR | os.O_NONBLOCK)
-    except OSError as exc:
-        print(f"Cannot open {device_path if "device_path" in locals() else args.device}: {exc}", file=sys.stderr)
+        device_path = resolve_device(args.device)
+        fd = os.open(device_path, os.O_RDWR | os.O_NONBLOCK)
+    except (OSError, RuntimeError) as exc:
+        print(f"Cannot open {args.device or 'auto-discovery'}: {exc}", file=sys.stderr)
         return 1
 
     try:
