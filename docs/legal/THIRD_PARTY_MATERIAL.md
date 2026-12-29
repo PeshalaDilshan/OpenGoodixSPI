@@ -4,9 +4,9 @@ OpenGoodixSPI source, tests and packaging must remain clearly separated from ven
 
 ## Goodix Windows reference bundle
 
-The repository currently contains a root-level `FingerPrint_driver_1.1.124.12/` directory. Its included `gfspi.inf` file contains an explicit Shenzhen Goodix Technology Co., Ltd. proprietary-rights notice stating that the material may not be used, copied, modified, published, transmitted or distributed without prior express written permission.
+The repository retains `research/FingerPrint_driver_1.1.124.12/` as a third-party Windows reference bundle. Its included `gfspi.inf` file contains an explicit Shenzhen Goodix Technology Co., Ltd. proprietary-rights notice stating that the material may not be used, copied, modified, published, transmitted or distributed without prior express written permission. The move into `research/` is organizational only and does not grant redistribution rights.
 
-The directory is retained in the development branch as historical research reference only. Its presence in this repository is not evidence that OpenGoodixSPI has permission to redistribute it.
+The directory is retained as historical research reference only. Its presence in this repository is not evidence that OpenGoodixSPI has permission to redistribute it.
 
 Before a public or commercial release:
 - Confirm that the project has express written permission to redistribute the bundle, or remove it from the public repository and its release history using an owner-approved repository cleanup process.
