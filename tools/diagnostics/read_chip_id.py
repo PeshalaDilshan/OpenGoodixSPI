@@ -11,6 +11,8 @@ import time
 
 from pathlib import Path
 
+from device import resolve_device
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "protocol"))
 
 from milan_protocol import (
@@ -22,7 +24,7 @@ from milan_protocol import (
 )
 
 
-DEVICE = "/dev/opengoodixspi"
+DEVICE = None
 
 
 def read_exact(fd: int, size: int, deadline: float) -> bytes:
@@ -85,7 +87,7 @@ def main() -> int:
     try:
         fd = os.open(args.device, os.O_RDWR | os.O_NONBLOCK)
     except OSError as exc:
-        print(f"Cannot open {args.device}: {exc}", file=sys.stderr)
+        print(f"Cannot open {device_path if "device_path" in locals() else args.device}: {exc}", file=sys.stderr)
         return 1
 
     try:
