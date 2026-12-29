@@ -1,0 +1,1 @@
+"""Goodix protocol codec tests."""
