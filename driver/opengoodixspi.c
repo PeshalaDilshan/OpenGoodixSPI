@@ -456,11 +456,10 @@ static irqreturn_t opengoodix_irq_thread(int irq, void *dev_id)
 			break;
 		ret = opengoodix_spi_read_frame(data);
 		if (ret) {
-			if (ret != -ENODATA) {
-				WRITE_ONCE(data->state, STATE_ERROR);
+			WRITE_ONCE(data->state, STATE_ERROR);
+			if (ret != -ENODATA)
 				dev_dbg(data->dev, "IRQ frame read failed: %d\n", ret);
-				opengoodix_pause_irq(data, irq, "invalid or failed SPI frame");
-			}
+			opengoodix_pause_irq(data, irq, "empty, invalid or failed SPI frame");
 			break;
 		}
 
@@ -621,8 +620,13 @@ static ssize_t opengoodix_write(struct file *file, const char __user *user_buf,
 		goto out_unlock;
 
 	ret = opengoodix_spi_write_command(data, data->tx_buf, count);
-	if (!ret)
+	if (ret) {
+		/* A partial header/body write can desynchronize the command stream. */
+		WRITE_ONCE(data->state, STATE_ERROR);
+		opengoodix_pause_irq(data, data->spi->irq, "partial or failed command write");
+	} else {
 		ret = count;
+	}
 
 out_unlock:
 	mutex_unlock(&data->io_lock);
