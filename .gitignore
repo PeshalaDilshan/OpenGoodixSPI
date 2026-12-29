@@ -30,3 +30,6 @@ sensor-frame*.bin
 *_entropy_0x*.bin
 *.spi.log
 *.capture
+
+# Release outputs
+/dist/
