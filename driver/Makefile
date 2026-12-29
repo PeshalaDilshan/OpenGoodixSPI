@@ -3,7 +3,7 @@
 KERNEL_VERSION := $(shell uname -r)
 KERNEL_DIR ?= /lib/modules/$(KERNEL_VERSION)/build
 MODULE_NAME := opengoodixspi
-MODULE_VERSION := 0.2.0
+MODULE_VERSION := 0.3.0
 
 obj-m += $(MODULE_NAME).o
 ccflags-y := -I$(src) -Wall -Wextra
