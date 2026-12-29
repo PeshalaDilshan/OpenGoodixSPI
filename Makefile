@@ -36,7 +36,7 @@ help:
 	@printf '%s\n' \
 	  'OpenGoodixSPI developer targets:' \
 	  '  make modules       Build the out-of-tree kernel module' \
-	  '  make test          Run offline protocol unit tests' \
+	  '  make test          Run offline protocol and tooling tests' \
 	  '  make lint-python   Compile-check Python tooling and tests' \
 	  '  make check         Run all offline checks' \
 	  '  make clean         Remove local build artifacts' \
