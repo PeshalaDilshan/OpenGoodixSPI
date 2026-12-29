@@ -81,7 +81,7 @@ diagnostic output.
         ├── diagnostics/         # Hardware-facing diagnostic commands
         └── protocol/            # Offline packet codec and validators
 
-Start at [the documentation index](docs/README.md). See [CHANGELOG.md](CHANGELOG.md) for changes, [CITATION.cff](CITATION.cff) for citation metadata, [research/](research/README.md) for archived investigations and [the third-party material policy](docs/legal/THIRD_PARTY_MATERIAL.md) for distribution restrictions.
+Start at [the documentation index](docs/README.md). See [CHANGELOG.md](CHANGELOG.md) for changes, [CITATION.cff](CITATION.cff) for citation metadata, [tools/README.md](tools/README.md) for developer utilities, [research/](research/README.md) for archived investigations and [the third-party material policy](docs/legal/THIRD_PARTY_MATERIAL.md) for distribution restrictions.
 
 ## Build
 
@@ -97,6 +97,14 @@ Build against an explicit kernel-header tree:
 
 The build embeds the current Git commit as a build ID when the source tree has
 Git metadata. DKMS source archives without Git metadata use source-archive.
+
+## Source release archive
+
+From a clean checkout with an existing version tag, create an allowlisted source archive and SHA-256 file:
+
+    make release-archive TAG=v0.3.1
+
+The release script excludes the research archive and third-party Windows driver bundle. See the [release checklist](docs/development/RELEASE_PROCESS.md).
 
 ## Offline checks
 
