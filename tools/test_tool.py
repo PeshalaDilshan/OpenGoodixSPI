@@ -1,102 +1,116 @@
 #!/usr/bin/env python3
-"""
-OpenGoodixSPI Userspace Test Tool
-Test driver functionality, send commands, capture data, and simulate fingerprint reads.
-"""
+"""OpenGoodixSPI framed-transport diagnostics (not a biometric tester)."""
+from __future__ import annotations
 
+import argparse
+import errno
+import fcntl
 import os
+import select
+import struct
 import sys
 import time
-import argparse
-import fcntl
-import struct
-from pathlib import Path
+
+from milan_protocol import (
+    ProtocolError,
+    build_outer_header,
+    parse_frame,
+    validate_host_command,
+)
 
 DEVICE_PATH = "/dev/opengoodixspi"
-IOCTL_GET_STATE = 0x80044701  # _IOR('G', 1, int)
-IOCTL_RESET     = 0x40044702  # _IO('G', 2)
+IOCTL_GET_STATE = 0x80044701
+IOCTL_RESET = 0x00004702
+STATE_MAP = {
+    0: "OFFLINE",
+    1: "PROFILE_ONLY",
+    2: "TRANSPORT_READY (not biometric-ready)",
+    3: "ERROR",
+}
 
-def open_device():
-    try:
-        return open(DEVICE_PATH, "rb+")
-    except FileNotFoundError:
-        print(f"❌ Device {DEVICE_PATH} not found. Is the kernel module loaded?")
-        sys.exit(1)
 
-def get_state(fd):
-    state = struct.pack("I", 0)
-    try:
-        result = fcntl.ioctl(fd, IOCTL_GET_STATE, state)
-        state_val = struct.unpack("I", state)[0]
-        states = {0: "UNINITIALIZED", 1: "BOOTLOADER", 2: "READY", 3: "ERROR"}
-        print(f"📊 Driver State: {states.get(state_val, state_val)}")
-        return state_val
-    except Exception as e:
-        print(f"❌ IOCTL failed: {e}")
-        return None
-
-def reset_device(fd):
-    try:
-        fcntl.ioctl(fd, IOCTL_RESET)
-        print("🔄 Device reset command sent.")
-        time.sleep(1)
-    except Exception as e:
-        print(f"❌ Reset failed: {e}")
-
-def send_raw_command(fd, hex_cmd):
-    try:
-        cmd_bytes = bytes.fromhex(hex_cmd.replace(" ", ""))
-        fd.write(cmd_bytes)
-        fd.flush()
-        print(f"📤 Sent: {cmd_bytes.hex(' ')}")
-        time.sleep(0.1)
-        response = fd.read(64)  # Read up to 64 bytes response
-        if response:
-            print(f"📥 Response: {response.hex(' ')}")
-    except Exception as e:
-        print(f"❌ Command failed: {e}")
-
-def capture_fingerprint(fd, output="fingerprint.raw"):
-    print("👆 Touch the sensor now (timeout 10s)...")
-    start = time.time()
-    while time.time() - start < 10:
+def read_exact(fd: int, size: int, deadline: float) -> bytes:
+    poller = select.poll()
+    poller.register(fd, select.POLLIN | select.POLLERR | select.POLLHUP)
+    result = bytearray()
+    while len(result) < size:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not poller.poll(max(1, int(remaining * 1000))):
+            raise TimeoutError("timed out waiting for an IRQ-driven response frame")
         try:
-            data = fd.read(4096)
-            if data and len(data) > 32:
-                with open(output, "wb") as f:
-                    f.write(data)
-                print(f"✅ Captured {len(data)} bytes -> {output}")
-                return
-        except BlockingIOError:
-            time.sleep(0.2)
-        except Exception as e:
-            print(f"Read error: {e}")
-            break
-    print("⏰ Timeout. No data received.")
+            part = os.read(fd, size - len(result))
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.ENODATA):
+                continue
+            raise
+        if not part:
+            raise RuntimeError("transport returned EOF")
+        result.extend(part)
+    return bytes(result)
 
-def main():
-    parser = argparse.ArgumentParser(description="OpenGoodixSPI Test Tool")
-    parser.add_argument("--state", action="store_true", help="Get driver state")
-    parser.add_argument("--reset", action="store_true", help="Reset device")
-    parser.add_argument("--cmd", type=str, help="Send raw hex command (e.g. 'F0')")
-    parser.add_argument("--capture", action="store_true", help="Capture fingerprint image")
-    parser.add_argument("-o", "--output", default="fingerprint.raw", help="Output file for capture")
+
+def read_frame(fd: int, timeout: float):
+    deadline = time.monotonic() + timeout
+    header = read_exact(fd, 4, deadline)
+    length = int.from_bytes(header[1:3], "little")
+    if not 1 <= length <= 32764:
+        raise ProtocolError(f"invalid outer frame length: {length}")
+    return parse_frame(header + read_exact(fd, length, deadline))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", default=DEVICE_PATH)
+    parser.add_argument("--state", action="store_true")
+    parser.add_argument("--reset", action="store_true")
+    parser.add_argument("--cmd", help="one complete inner command packet as hex")
+    parser.add_argument("--read", action="store_true", help="read one response frame")
+    parser.add_argument("--timeout", type=float, default=10.0)
+    parser.add_argument("-o", "--output", default="sensor-frame.bin")
     args = parser.parse_args()
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
 
-    fd = open_device()
+    try:
+        fd = os.open(args.device, os.O_RDWR | os.O_NONBLOCK)
+    except OSError as exc:
+        print(f"Cannot open {args.device}: {exc}", file=sys.stderr)
+        return 1
 
-    if args.state:
-        get_state(fd)
-    if args.reset:
-        reset_device(fd)
-    if args.cmd:
-        send_raw_command(fd, args.cmd)
-    if args.capture:
-        capture_fingerprint(fd, args.output)
+    try:
+        if args.state:
+            raw = struct.pack("i", 0)
+            result = fcntl.ioctl(fd, IOCTL_GET_STATE, raw)
+            state = struct.unpack("i", result)[0]
+            print(f"Driver state: {STATE_MAP.get(state, f'UNKNOWN ({state})')}")
+        if args.reset:
+            fcntl.ioctl(fd, IOCTL_RESET)
+            print("Profile GPIO reset applied; queued frames cleared.")
+        if args.cmd:
+            command = bytes.fromhex(args.cmd)
+            validate_host_command(command)
+            parse_frame(build_outer_header(0xA0, len(command)) + command)
+            sent = os.write(fd, command)
+            if sent != len(command):
+                raise OSError(f"short write: {sent}/{len(command)}")
+            print(f"Sent {sent} command bytes: {command.hex(' ')}")
+        if args.read:
+            print("Waiting for one response frame (not necessarily an image)...")
+            frame = read_frame(fd, args.timeout)
+            raw = (bytes((frame.packet_type,)) +
+                   len(frame.body).to_bytes(2, "little"))
+            raw += bytes((sum(raw) & 0xFF,)) + frame.body
+            with open(args.output, "wb") as output:
+                output.write(raw)
+            print(f"Saved {len(raw)} response bytes to {args.output}")
+            print(f"Frame type 0x{frame.packet_type:02x}; TLS={frame.is_tls}")
+        return 0
+    except (OSError, ValueError, ProtocolError, TimeoutError, RuntimeError) as exc:
+        print(f"Diagnostic failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        os.close(fd)
 
-    fd.close()
 
 if __name__ == "__main__":
-    if os.geteuid() != 0:
-        print("⚠️  Run with sudo for device access.")
-    main()
+    raise SystemExit(main())
