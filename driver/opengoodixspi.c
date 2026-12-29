@@ -755,6 +755,9 @@ static int opengoodix_configure_profile(struct spi_device *spi,
 	int ret;
 
 	spi->bits_per_word = 8;
+	if (!profile->configure_spi)
+		return 0;
+
 	if (profile->configure_spi) {
 		spi->mode = SPI_MODE_0;
 		if (profile->cs_high)
@@ -1033,6 +1036,5 @@ module_spi_driver(opengoodix_driver);
 
 MODULE_AUTHOR("OpenGoodixSPI Contributors");
 MODULE_DESCRIPTION("OpenGoodixSPI multi-profile Goodix SPI transport driver");
-MODULE_VERSION(DRIVER_VERSION);
+MODULE_INFO(release_id, DRIVER_RELEASE_ID);
 MODULE_LICENSE("GPL");
-MODULE_VERSION(DRIVER_VERSION);
