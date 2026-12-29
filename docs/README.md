@@ -4,6 +4,7 @@
 
 - [Driver architecture and character-device ABI](architecture/DRIVER_ARCHITECTURE.md)
 - [Development roadmap](development/ROADMAP.md)
+- [Release process](development/RELEASE_PROCESS.md)
 
 ## Hardware and protocol research
 
@@ -11,6 +12,10 @@
 - [GXFP51A0 findings and corrections](hardware/GXFP51A0_FINDINGS.md)
 - [Device identity and serial-number policy](hardware/DEVICE_IDENTITY_AND_SERIALS.md)
 - [Hardware profile qualification checklist](hardware/PROFILE_QUALIFICATION.md)
+
+## Legal and distribution
+
+- [Third-party material policy](legal/THIRD_PARTY_MATERIAL.md)
 
 ## Project policies
 
