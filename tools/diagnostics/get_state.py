@@ -6,7 +6,9 @@ import os
 import struct
 import sys
 
-DEVICE = "/dev/opengoodixspi"
+from device import resolve_device
+
+DEVICE = None
 IOCTL_GET_STATE = 0x80044701
 IOCTL_RESET = 0x00004702
 STATES = {
@@ -25,9 +27,10 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        fd = os.open(args.device, os.O_RDWR)
+        device_path = resolve_device(args.device)
+        fd = os.open(device_path, os.O_RDWR)
     except OSError as exc:
-        print(f"Cannot open {args.device}: {exc}", file=sys.stderr)
+        print(f"Cannot open {device_path if "device_path" in locals() else args.device}: {exc}", file=sys.stderr)
         return 1
 
     try:
