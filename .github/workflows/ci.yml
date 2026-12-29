@@ -23,7 +23,9 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Compile tooling and tests
         run: make lint-python
-      - name: Run offline protocol tests
+      - name: Validate release script syntax
+        run: bash -n scripts/package-source.sh
+      - name: Run offline protocol and tooling tests
         run: make test
 
   kernel-module:
