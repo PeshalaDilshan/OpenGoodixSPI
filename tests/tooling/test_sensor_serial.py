@@ -9,10 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.diagnostics.read_sensor_serial import (
     mask_serial,
     read_otp_response,
+    wait_for_ack,
     require_gxfp51a0,
 )
 from tools.protocol.milan_protocol import (
     build_sensor_otp_read,
+    build_driver_install,
     parse_gxfp51a0_sensor_serial,
     build_command,
     build_outer_header,
@@ -66,6 +68,17 @@ class SensorSerialTests(unittest.TestCase):
         read_frame.side_effect = [ack_frame, otp_frame]
 
         self.assertEqual(read_otp_response(123, 1.0), otp)
+
+
+    def test_driver_install_command_vector(self):
+        self.assertEqual(build_driver_install().hex(" "), "96 03 00 01 00 10")
+
+    @patch("tools.diagnostics.read_sensor_serial.read_frame")
+    def test_wait_for_ack_matches_command_identifier(self, read_frame):
+        ack = build_command(0xB0, bytes.fromhex("96 03"))
+        ack_frame = parse_frame(build_outer_header(0xA0, len(ack)) + ack)
+        read_frame.return_value = ack_frame
+        self.assertIsNone(wait_for_ack(123, 0x96, 1.0))
 
 
 if __name__ == "__main__":
