@@ -10,7 +10,8 @@ All notable project changes are recorded here. This project follows Semantic Ver
 - Multi-device-safe shared Linux device class and unique per-instance device nodes.
 - Hardware identity, profile qualification, security, support and contributor documentation.
 - Device-node auto-discovery for diagnostics, with explicit selection required when multiple devices are present.
-- Offline tests for device-node resolution and protocol codecs.
+- Offline tests for device-node resolution, protocol codecs and OTP serial parsing.
+- GXFP51A0-only OTP serial diagnostic with masked output by default.
 
 ### Changed
 - Reorganized protocol code, diagnostics, tests and documentation by responsibility.
@@ -25,7 +26,8 @@ All notable project changes are recorded here. This project follows Semantic Ver
 
 ### Safety
 - Archived speculative hardware-probing utilities outside the supported diagnostics directory and disabled device-writing legacy scripts.
-- Kept the physical sensor OTP serial separate from the driver serial; OTP access remains unimplemented until its profile-specific read sequence is verified.
+- Kept the physical sensor OTP serial separate from the driver serial; added the verified GXFP51A0 0xA6 serial read path while leaving other profile families disabled.
+- Redacted OTP response payloads from kernel debugfs logging.
 
 ## [0.3.0]
 
