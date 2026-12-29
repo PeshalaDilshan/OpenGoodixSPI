@@ -2,7 +2,7 @@ PYTHON ?= python3
 
 .DEFAULT_GOAL := help
 
-.PHONY: all modules clean load unload sign test test-python lint-python check help
+.PHONY: all modules clean load unload sign test test-python lint-python check release-archive help
 
 all: modules
 
@@ -31,6 +31,10 @@ lint-python:
 	$(PYTHON) -m compileall -q tools tests
 
 check: lint-python test-python
+
+release-archive:
+	@test -n "$(TAG)" || (echo "Usage: make release-archive TAG=v0.3.1" >&2; exit 2)
+	bash scripts/package-source.sh "$(TAG)"
 
 help:
 	@printf '%s\n' \
