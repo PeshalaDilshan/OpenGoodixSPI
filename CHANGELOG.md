@@ -13,6 +13,7 @@ All notable project changes are recorded here. This project follows Semantic Ver
 - Device-node auto-discovery for diagnostics, with explicit selection required when multiple devices are present.
 - Offline tests for device-node resolution, protocol codecs and OTP serial parsing.
 - GXFP51A0-only OTP serial diagnostic with masked output by default.
+- GXFP51A0 cross-board transport and protocol reassessment using the independent GodsQuantum reference, without importing its implementation.
 
 ### Changed
 - Relocated the historical Goodix Windows reference bundle into `research/` without changing its tracked file contents.
