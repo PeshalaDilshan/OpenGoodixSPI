@@ -415,8 +415,16 @@ static int opengoodix_spi_read_frame(struct opengoodix_data *data)
 	}
 
 	memcpy(data->rx_buf, header, sizeof(header));
-	opengoodix_log_packet(data, "RX-FRAME", data->rx_buf,
-			      min_t(size_t, sizeof(header) + body_len, 64));
+	/*
+	 * GXFP51A0 OTP replies contain the device's factory serial in cleartext.
+	 * Never place the OTP response bytes in debugfs, even with debug_enabled.
+	 */
+	if (type == GOODIX_OUTER_WRITE && body[0] == 0xA6)
+		dev_dbg(data->dev, "RX-FRAME: redacted OTP response (%u bytes)\n",
+			body_len);
+	else
+		opengoodix_log_packet(data, "RX-FRAME", data->rx_buf,
+				      min_t(size_t, sizeof(header) + body_len, 64));
 	return 0;
 }
 
@@ -818,7 +826,7 @@ static ssize_t driver_serial_show(struct device *dev,
 {
 	(void)dev;
 	(void)attr;
-	return sysfs_emit(buf, "%s\\n", DRIVER_SERIAL_NUMBER);
+	return sysfs_emit(buf, "%s\n", DRIVER_SERIAL_NUMBER);
 }
 
 static ssize_t driver_version_show(struct device *dev,
@@ -826,7 +834,7 @@ static ssize_t driver_version_show(struct device *dev,
 {
 	(void)dev;
 	(void)attr;
-	return sysfs_emit(buf, "%s\\n", DRIVER_VERSION);
+	return sysfs_emit(buf, "%s\n", DRIVER_VERSION);
 }
 
 static ssize_t build_id_show(struct device *dev,
@@ -834,7 +842,7 @@ static ssize_t build_id_show(struct device *dev,
 {
 	(void)dev;
 	(void)attr;
-	return sysfs_emit(buf, "%s\\n", OPENGOODIX_BUILD_ID);
+	return sysfs_emit(buf, "%s\n", OPENGOODIX_BUILD_ID);
 }
 
 static ssize_t profile_name_show(struct device *dev,
@@ -845,7 +853,7 @@ static ssize_t profile_name_show(struct device *dev,
 	(void)attr;
 	if (!data)
 		return -ENODEV;
-	return sysfs_emit(buf, "%s\\n", data->profile->name);
+	return sysfs_emit(buf, "%s\n", data->profile->name);
 }
 
 static ssize_t profile_id_show(struct device *dev,
@@ -856,7 +864,7 @@ static ssize_t profile_id_show(struct device *dev,
 	(void)attr;
 	if (!data)
 		return -ENODEV;
-	return sysfs_emit(buf, "0x%04x\\n", data->profile->profile_id);
+	return sysfs_emit(buf, "0x%04x\n", data->profile->profile_id);
 }
 
 static DEVICE_ATTR_RO(driver_serial);
