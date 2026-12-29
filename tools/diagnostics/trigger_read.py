@@ -5,7 +5,10 @@ import argparse
 import os
 import sys
 
-from device import resolve_device
+try:
+    from .device import resolve_device
+except ImportError:
+    from device import resolve_device
 
 
 def main() -> int:
