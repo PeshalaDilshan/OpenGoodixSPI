@@ -1,0 +1,1 @@
+"""OpenGoodixSPI offline test suite."""

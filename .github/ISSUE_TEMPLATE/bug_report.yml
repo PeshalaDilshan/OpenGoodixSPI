@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a reproducible driver, build or tooling defect.
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not attach full OTP serials, TLS credentials, provisioning data,
+        firmware dumps or unredacted fingerprint images.
+  - type: input
+    id: hardware
+    attributes:
+      label: Laptop or board
+      placeholder: Exact model and revision
+    validations:
+      required: true
+  - type: input
+    id: acpi
+    attributes:
+      label: ACPI ID
+      placeholder: GXFP51A0
+    validations:
+      required: true
+  - type: input
+    id: kernel
+    attributes:
+      label: Kernel version
+      placeholder: uname -r
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: OpenGoodixSPI version and build ID
+      placeholder: 0.3.1 / commit or build ID
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs
+      description: Remove device serials, OTP contents, keys and biometric payloads.
+      render: text
+    validations:
+      required: false

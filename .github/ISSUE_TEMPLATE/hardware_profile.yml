@@ -1,0 +1,63 @@
+name: New hardware profile
+description: Propose a new ACPI ID or Goodix SPI module.
+title: "[Hardware]: "
+labels: ["hardware-profile", "needs-evidence"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Registering an ID is not equivalent to supporting the device. Do not
+        submit OTP serial values, provisioning keys or fingerprint images.
+  - type: input
+    id: device
+    attributes:
+      label: Laptop or board model
+    validations:
+      required: true
+  - type: input
+    id: acpi
+    attributes:
+      label: ACPI ID
+    validations:
+      required: true
+  - type: input
+    id: interface
+    attributes:
+      label: Host interface
+      placeholder: SPI, EC mailbox, MMIO, unknown
+    validations:
+      required: true
+  - type: input
+    id: kernel
+    attributes:
+      label: Kernel version
+    validations:
+      required: true
+  - type: textarea
+    id: electrical
+    attributes:
+      label: Verified electrical details
+      description: SPI mode, speed, CS polarity, reset and IRQ resource details.
+    validations:
+      required: false
+  - type: textarea
+    id: protocol
+    attributes:
+      label: Protocol and firmware evidence
+      description: Commands, response vectors, firmware identity and sources.
+    validations:
+      required: false
+  - type: textarea
+    id: test
+    attributes:
+      label: Hardware test results
+      description: List exact commands, results and sanitized logs.
+    validations:
+      required: false
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Public source links, patches or reverse-engineering notes.
+    validations:
+      required: false

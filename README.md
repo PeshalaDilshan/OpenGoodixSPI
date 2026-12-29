@@ -1,290 +1,284 @@
-# OpenGoodixSPI
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="OpenGoodixSPI — profile-driven Linux SPI transport for Goodix fingerprint modules" width="980">
+</p>
 
-This project is an experimental, open-source Linux kernel driver for Goodix fingerprint sensors found in many Huawei MateBooks and other laptops.
+<p align="center">
+  <a href="https://github.com/PeshalaDilshan/OpenGoodixSPI/actions/workflows/ci.yml"><img src="https://github.com/PeshalaDilshan/OpenGoodixSPI/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <img src="https://img.shields.io/badge/version-0.3.1--dev-orange" alt="Development version 0.3.1">
+  <img src="https://img.shields.io/badge/license-GPL--2.0--only-blue" alt="GPL-2.0-only">
+  <img src="https://img.shields.io/badge/platform-Linux-lightgrey" alt="Linux">
+  <a href="https://github.com/PeshalaDilshan/OpenGoodixSPI/stargazers"><img src="https://img.shields.io/github/stars/PeshalaDilshan/OpenGoodixSPI?style=flat&label=stars" alt="GitHub stars"></a>
+  <a href="https://github.com/PeshalaDilshan/OpenGoodixSPI/network/members"><img src="https://img.shields.io/github/forks/PeshalaDilshan/OpenGoodixSPI?style=flat&label=forks" alt="GitHub forks"></a>
+</p>
 
-**⚠️ IMPORTANT HARDWARE COMPATIBILITY NOTICE (July 2026)**
+<p align="center">
+  <a href="#overview">Overview</a> ·
+  <a href="#hardware-profiles">Hardware profiles</a> ·
+  <a href="#build-and-test">Build and test</a> ·
+  <a href="#diagnostics">Diagnostics</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-Recent reverse engineering has revealed **critical hardware differences** between Goodix sensor variants:
+<p align="center">
+  <img src="docs/assets/project-status.svg" alt="OpenGoodixSPI project and hardware profile status" width="980">
+</p>
 
-### 🔴 GXFP51B7 (MateBook X Pro 2020) - NOT SUPPORTED
-- **This is NOT an SPI device** - it's an ACPI platform device with EC-bridged MMIO mailbox
-- Requires a **platform driver**, not `spi_driver`
-- Uses TLS-PSK encryption with SGX-sealed keys (per-device, CPU-bound)
-- Full authentication is **not achievable on Linux** without vendor cooperation
-- See Issue #16 for complete protocol analysis and why this hardware is blocked
+## Overview
 
-### 🟢 Supported Devices (SPI-based)
-- GXFP5187, GXFP3287, GXFP51A0 and similar SPI variants
-- These devices use direct SPI communication (Mode 0)
-- This driver targets these SPI-based sensors only
+OpenGoodixSPI is an experimental, profile-driven Linux kernel SPI transport
+driver for Goodix fingerprint modules that are not yet supported by the
+mainline Linux fingerprint stack.
 
-**The original author has postponed development. The codebase is stable, compiles, and loads, but requires specific protocol reverse-engineering to become functional. We welcome any contributors to pick up the torch!**
+The project focuses on the hardware-facing layer:
 
-## 🎯 Mission
+- ACPI device matching and per-hardware profile configuration.
+- SPI framing, chip-select behaviour and reset GPIO management.
+- Threaded IRQ reception with bounded buffering and backpressure.
+- Multi-device character-device instances and transport state reporting.
+- Validated frame parsing, with protocol tooling kept outside the kernel.
 
-Many Huawei laptops ship with Goodix fingerprint sensors that work on Windows but lack proper Linux support. OpenGoodixSPI aims to:
+**This is not a complete fingerprint driver or authentication stack.** TLS
+session setup, sensor calibration, image acquisition/decoding, enrollment,
+matching, libfprint integration and desktop authentication are separate work
+and are not currently provided by this kernel module.
 
-- Develop a clean Linux kernel driver for **SPI-based** Goodix sensors
-- Reverse engineer protocol communication safely
-- Enable future integration with libfprint
-- Create a structured path toward upstream support
+## Hardware profiles
 
-This is a research-driven engineering project.
+Profiles are deliberately independent. A shared Goodix vendor name or sensor
+chip ID does not prove that two modules use the same host MCU, firmware,
+electrical configuration or protocol sequence.
+
+| ACPI ID | OpenGoodixSPI status | Notes |
+|---|---|---|
+| GXFP51A0 | **Transport enabled** | GF3658 / ST411 profile. Active SPI transport configuration; end-to-end hardware qualification with this driver is still pending. |
+| GXFP5187 | Passive / unqualified | Optional profile-only discovery. Does not configure SPI, acquire GPIOs, request IRQs or exchange frames. |
+| GXFP3287 | Passive / unqualified | Optional profile-only discovery. Does not configure SPI, acquire GPIOs, request IRQs or exchange frames. |
+| GXFP0000 | Not registered | No verified hardware resource definition. |
+| GXFP51B7 | Unsupported | Uses an EC/MMIO mailbox architecture, not this SPI transport. |
+| GDIX51C0 | Not registered | Different host-facing MCU integration; requires its own profile. |
+| GXFP5A8B | Research only | Independent bring-up and qualification are incomplete. |
+
+See the [hardware compatibility matrix](docs/hardware/HARDWARE_COMPATIBILITY.md)
+and the [profile qualification checklist](docs/hardware/PROFILE_QUALIFICATION.md).
+
+## Driver capabilities
+
+| Area | Current implementation |
+|---|---|
+| Profile registry | Table-driven ACPI profile matching |
+| Multiple devices | Unique character-device and debugfs instances sharing one Linux device class |
+| SPI transport | Profile-specific SPI mode, chip-select polarity, speed and framed transfers |
+| Reset | ACPI GPIO resource mapping with profile-controlled polarity and timing |
+| IRQ handling | Threaded IRQ reception, bounded 16-frame queue and backpressure |
+| Frame validation | Outer header/length checks and inner Goodix checksum validation |
+| Userspace interface | Character-device read/write, poll(), ioctls and partial reads |
+| Safety controls | Blocks generic production/provisioning and firmware-update command groups |
+| Serial identity | Driver metadata plus a profile-gated GXFP51A0 sensor OTP diagnostic |
+
+The module does not automatically upload firmware or send speculative
+initialization commands during probe.
+
+## Identity and serial numbers
+
+OpenGoodixSPI keeps the driver identity separate from the physical sensor
+identity.
+
+| Identifier | Value | Purpose |
+|---|---|---|
+| Driver serial | OGS-000001 | Stable identifier for the OpenGoodixSPI driver line |
+| Driver version | 0.3.1 | Software version; currently unreleased |
+| Release ID | OGS-0.3.1 | Human-readable release identifier |
+| Build ID | Git revision | Identifies the source revision used to build the module |
+
+Driver metadata is available through modinfo and the per-device sysfs
+directory under /sys/class/opengoodix/.
+
+The **sensor hardware serial** is stored in OTP and is different from
+OGS-000001. A dedicated user-space diagnostic reads the documented serial
+prefix on the GXFP51A0 / ST411 profile only. It checks the selected profile and
+sensor chip ID, masks the serial by default, and never writes the complete OTP
+block to disk. The kernel redacts 0xA6 OTP response payloads from debugfs.
+
+Read the [device identity and serial policy](docs/hardware/DEVICE_IDENTITY_AND_SERIALS.md)
+before using the full-serial option or sharing diagnostics.
+
+## Build and test
+
+### Requirements
+
+- Linux development environment.
+- GCC and GNU Make.
+- Kernel headers matching the kernel you intend to build for.
+- Python 3.10 or newer for offline protocol tools and tests.
+
+### Build the kernel module
+
+From the repository root:
+
+~~~sh
+make modules
+~~~
+
+To specify a kernel-header tree explicitly:
+
+~~~sh
+make -C driver KERNEL_DIR="/lib/modules/$(uname -r)/build" modules
+~~~
+
+### Run offline checks
+
+~~~sh
+make check
+~~~
+
+This runs the Python compile check and offline test suite. It does not access
+the fingerprint sensor.
+
+| CI job | Coverage |
+|---|---|
+| Python offline checks | Python 3.10, 3.11, 3.12 and 3.13 |
+| Kernel module build | Ubuntu runner kernel headers, warnings enabled with W=1 |
+| Release script | Bash syntax validation |
+
+A passing build is not proof of physical sensor operation. The kernel module
+must still be tested on each target board and ACPI profile.
+
+### Load and inspect
+
+Review the ACPI binding and make sure another driver does not already own the
+SPI device before loading the module:
+
+~~~sh
+sudo insmod driver/opengoodixspi.ko
+ls -l /dev/opengoodixspi-*
+ls /sys/class/opengoodix/
+~~~
+
+Or use make load to build and load the module. Loading the active GXFP51A0
+profile applies its configured hardware reset sequence.
+
+Each bound device receives its own character-device node, named from the
+Linux SPI device instance, for example:
+
+~~~text
+/dev/opengoodixspi-spi0.0
+~~~
+
+TRANSPORT_READY means the host-side transport is registered. It does not
+mean the sensor has completed protocol initialization or is ready for
+biometric authentication.
+
+## Diagnostics
+
+Run tools from the repository root. When exactly one device is present, the
+diagnostics can discover it automatically. When multiple devices are bound,
+select one with --device.
+
+Check transport state:
+
+~~~sh
+sudo python3 tools/diagnostics/get_state.py
+~~~
+
+Read the documented firmware version and chip-ID register:
+
+~~~sh
+sudo python3 tools/diagnostics/read_chip_id.py
+~~~
+
+Read the GXFP51A0 sensor serial (masked by default):
+
+~~~sh
+sudo python3 tools/diagnostics/read_sensor_serial.py
+~~~
+
+The sensor-serial utility checks the profile and transport state, follows the
+documented GXFP51A0 host command sequence, and verifies chip ID 0x2504
+before requesting OTP. Displaying the full device-identifying serial requires
+the explicit root-only --show-full option.
+
+These utilities are low-level hardware diagnostics, not fingerprint enrollment
+or verification applications. The character device is a privileged raw
+hardware interface; do not grant access to untrusted local users.
+
+## Architecture
+
+The project keeps hardware transport separate from model-specific protocol
+work:
+
+~~~text
+ACPI hardware profile
+        |
+        v
+Linux SPI controller + reset GPIO + IRQ
+        |
+        v
+OpenGoodixSPI kernel transport
+        |
+        v
+Profile-specific userspace protocol layer
+        |
+        +--> TLS/session handling
+        +--> sensor initialization and calibration
+        +--> image acquisition and decoding
+        |
+        v
+libfprint / fprintd integration (future work)
+~~~
+
+The kernel module owns SPI transport, reset and IRQ resources, framing,
+buffering, locking and device lifetime. Model-specific initialization,
+credentials, TLS and biometric policy belong in userspace.
+
+## Repository layout
+
+~~~text
+.
+├── .github/                 # CI, issue templates and review workflow
+├── driver/                  # Linux kernel module and DKMS packaging
+├── docs/
+│   ├── architecture/        # Kernel boundary and character-device ABI
+│   ├── assets/              # README banner and status dashboard
+│   ├── development/         # Roadmap and release process
+│   ├── hardware/            # Profiles and reverse-engineering findings
+│   └── legal/               # Third-party material policy
+├── research/                # Archived tools and vendor reference material
+├── scripts/                 # Release packaging
+├── tests/                   # Offline protocol and tooling tests
+└── tools/
+    ├── diagnostics/         # Hardware-facing utilities
+    └── protocol/            # Offline packet codec and validators
+~~~
+
+## Documentation
+
+- [Documentation index](docs/README.md)
+- [Driver architecture and character-device ABI](docs/architecture/DRIVER_ARCHITECTURE.md)
+- [Hardware compatibility](docs/hardware/HARDWARE_COMPATIBILITY.md)
+- [GXFP51A0 research findings](docs/hardware/GXFP51A0_FINDINGS.md)
+- [Device identity and serial policy](docs/hardware/DEVICE_IDENTITY_AND_SERIALS.md)
+- [Development roadmap](docs/development/ROADMAP.md)
+- [Release process](docs/development/RELEASE_PROCESS.md)
+- [Third-party material policy](docs/legal/THIRD_PARTY_MATERIAL.md)
+
+## Contributing and security
+
+Contributions are welcome. New hardware profiles must include their own
+evidence for ACPI resources, SPI configuration, reset/IRQ behaviour and
+protocol framing. Do not copy electrical settings from another Goodix family
+without validating the complete host-facing module.
+
+Please read [CONTRIBUTING.md](CONTRIBUTING.md),
+[SECURITY.md](SECURITY.md), [SUPPORT.md](SUPPORT.md) and
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening a pull request or
+reporting a vulnerability.
+
+Never publish full OTP serials, firmware secrets, TLS keys, provisioning
+material or unredacted fingerprint data.
 
 ---
 
-## 🧩 Current Technical Status
-
-### ✅ What Works
-- [x] **Device Detection**: ACPI IDs `GXFP5187`, `GXFP3287`, `GXFP51A0` are registered.
-- [x] **SPI Subsystem**: Driver loads, probes, and establishes SPI communication (Mode 0).
-- [x] **Interrupt handling**: IRQ handler is registered and fires on sensor touch.
-- [x] **Debug Interface**: `/sys/kernel/debug/opengoodixspi/spi_log` provides real-time traffic logging.
-- [x] **Character Device**: `/dev/opengoodixspi` exists for user-space interaction.
-- [x] **Protocol Discovery**: Identified Wake (`0xB0`) and Chip ID (`0xF0`) commands.
-- [x] **Driver Engine**: State machine implemented (Bootloader/Ready/Error).
-- [x] **IOCTL Interface**: Custom IOCTLs implemented to query driver state and force resets.
-- [x] **Firmware Request**: The driver requests `goodix_fp.bin` from `/lib/firmware`.
-
-### ❌ What is Missing
-- [ ] **libfprint integration layer**
-- [ ] **Image Capture**: Once initialized, logic to read the fingerprint image is needed.
-- [ ] **Firmware Loading**: Skeleton implemented. Needs protocol headers from `analyze_log.py`.
-- [ ] **Firmware Upload Logic**: The driver loads the binary into memory but does not know *how* to send it to the chip (chunk headers, commands, checksums).
-
-### ⚠️ Known Hardware Limitations
-
-| Device | Laptop Model | Bus Type | Status |
-| :--- | :--- | :--- | :--- |
-| GXFP5187/3287/51A0 | Various MateBooks | SPI | ✅ Supported (this driver) |
-| **GXFP51B7** | **MateBook X Pro 2020** | **EC Mailbox (MMIO)** | ❌ **Not supported - different hardware architecture** |
-| 27c6:51x7/5503 | MateBook 13 2021+ | USB | ✅ Works via existing USB drivers |
-
-**Why GXFP51B7 cannot use this driver:**
-- No `SpiSerialBus` resource in ACPI - uses Memory32Fixed + GpioInt instead
-- Communicates through EC shared memory mailbox at 0x40200000
-- Requires platform driver binding, not spi_driver
-- Even with correct driver, TLS-PSK authentication is blocked by SGX sealing
-
----
-
-## 🛠️ Getting Started
-
-### 1. Prerequisites
-- Linux Kernel 6.x+
-- GCC and Make
-- Secure Boot disabled (or you must sign the module manually)
-
-### 2. Build and Load
-```bash
-cd driver
-make
-# If you have your own signing keys setup:
-# make sign
-sudo make load
-```
-
-### 3. Install Firmware
-The driver requires the proprietary firmware from the Windows driver.
-1.  Locate the Windows driver files (usually `C:\Windows\System32\DriverStore\FileRepository\...\gfspi.dll` or `AlgoMilan.dll`).
-2.  Use the extraction tool:
-    ```bash
-    python3 tools/find_firmware.py <path_to_dll>
-    ```
-3.  Copy the extracted file (usually ~128KB) to the system path:
-    ```bash
-    sudo cp <extracted_file> /lib/firmware/goodix_fp.bin
-    ```
-4.  Reload the driver:
-    ```bash
-    sudo rmmod opengoodixspi
-    sudo insmod opengoodixspi.ko
-    ```
-
----
-
-## 🕵️ Reverse Engineering Findings
-
-### Protocol Basics
-- **SPI Mode**: 0 (CPOL=0, CPHA=0)
-- **Packet Structure**: Likely `CMD (1 byte) + ADDR/DATA...`
-
-### Known Commands
-| Command | Name | Description |
-| :--- | :--- | :--- |
-| `0xB0` | **Wake / CS** | Pulls MISO low (Active). Must be sent before other commands. |
-| `0xF0` | **Chip ID** | Returns `00 F0 10 00` on some devices. |
-| `0x0C` | **Soft Reset** | Resets the internal state machine. |
-
-### Windows Driver Analysis
-- **Driver Version**: `1.1.124.12` (Huawei / Goodix SPI)
-- **Key DLLs**: `gfspi.dll`, `AlgoMilan.dll`
-- **Firmware**: Likely embedded in `AlgoMilan.dll` or `.data` section of `gfspi.dll`.
-- **Status**: The sensor appears to be in a bootloader state waiting for a firmware blob upload.
-
----
-
-## 🕵️ How to Contribute (The "Missing Link")
-
-The immediate goal is to implement the **Firmware Upload Protocol**.
-
-### Step 1: Capture Windows Traffic
-You need a traffic log of the sensor initializing on Windows.
-- **Option A**: Use a hardware logic analyzer on the SPI lines (Best).
-- **Option B**: Use Wireshark with USBPcap if the SPI controller is USB-attached (Rare for these sensors).
-- **Option C**: Use a software filter driver on Windows (Advanced).
-
----
-
-## 🕵️ Protocol Analysis Workflow
-
-To implement the firmware upload, we need to find the specific command headers used by the Windows driver.
-
-1. **Capture**: Obtain a traffic log from Windows (Wireshark USB capture or Logic Analyzer).
-2. **Analyze**: Run the analyzer tool:
-   ```bash
-   python3 tools/analyze_log.py <path_to_log.txt> <path_to_firmware.bin>
-   ```
-3. **Implement**: The tool will identify the header bytes (e.g., `F1 00 ...`). Use these to fill the `TODO` section in `driver/opengoodixspi.c`.
-
-## 🔬 Next Steps for Contributors
-
-1. **Extract Firmware**: Use `tools/find_firmware.py` on the Windows driver DLLs to locate the firmware blob.
-2. **Analyze Protocol**: Use `tools/analyze_log.py` with a Windows traffic log to identify the firmware upload headers.
-3. **Implement Upload**: Update `opengoodix_load_firmware` in the driver to send the firmware in chunks.
-4. **Analyze Handshake**: Once firmware is loaded, the device should respond to more commands.
-
-### Phase 4 – User Space Interface
-- Expose character device
-- Implement ioctl controls
-- Prepare abstraction layer for libfprint
-
-### Phase 5 – Upstream Strategy
-- Code cleanup
-- Locking and concurrency audit
-- Prepare for kernel submission review
-
----
-
-## 🧪 Testing & Debugging
-
-To capture live traffic from the sensor, you need two terminal windows.
-
-**Terminal 1: The Monitor** (Watches SPI traffic)
-```bash
-python3 tools/analyze_log.py <windows_log.txt> <extracted_firmware.bin>
-```
-*Output Example:*
-```text
-✅ Match at FW Offset 0x0000
-   Log Offset: 0x001040
-   Header: F1 00 00 00  <-- THIS IS WHAT WE NEED
-```
-
-### Step 3: Update the Driver
-Open `driver/opengoodixspi.c` and find `opengoodix_load_firmware`.
-Update the `TODO` section with the header format you found.
-
-```c
-/* Example: If header is F1 <AddrH> <AddrL> 00 */
-tx[0] = 0xF1;
-tx[1] = (offset >> 8) & 0xFF;
-tx[2] = offset & 0xFF;
-tx[3] = 0x00;
-memcpy(&tx[4], fw->data + offset, payload_len);
-```
-
-Once both are running, touch the fingerprint sensor. You should see "Touch detected" in Terminal 2 and hex dumps in Terminal 1.
-
----
-
-## 🛠 Reverse Engineering Tools
-
-The `tools/` directory contains Python scripts to aid reverse engineering:
-
-| Tool | Description |
-| :--- | :--- |
-| `live_monitor.py` | Reads `/sys/kernel/debug/.../spi_log` to show live traffic. |
-| `get_state.py` | Uses IOCTL to check if driver is in `BOOTLOADER` or `READY` state. |
-| `find_firmware.py` | Scans Windows DLLs for "GxFw" signatures. |
-| `analyze_log.py` | Finds firmware chunks in traffic logs to deduce protocol. |
-| `send_command.py` | Sends raw hex bytes to the device via `/dev/opengoodixspi`. |
-| `scan_addresses.py` | Brute-forces read commands to find valid registers. |
-
----
-
-## ⚠️ Disclaimer
-
-This project is not affiliated with Goodix or Huawei.
-
-Fingerprint sensors may use encrypted communication or secure enclaves. Some devices may not be fully implementable without vendor cooperation.
-
----
-
-## 🤝 Contributing
-
-We welcome:
-
-- Kernel developers
-- Reverse engineers
-- Embedded systems engineers
-- Security researchers
-- Testers with compatible hardware
-
-Please read CONTRIBUTING.md before submitting pull requests.
-
----
-
-## 📜 License
-
-GPL-2.0 (required for kernel module compatibility)
-
----
-
-## 📌 Target Hardware
-
-Primarily Huawei MateBook series with Goodix SPI fingerprint sensors.
-
-If you have compatible hardware, please open an issue and include:
-
-- Laptop model
-- Kernel version
-- `dmesg` output
-- SPI device ID
-
----
-
-## 🔥 Vision
-
-“A structured effort to bridge unsupported biometric hardware into the Linux ecosystem through open, maintainable kernel engineering.”
-
----
-
-## 📚 References & Research
-
-### GXFP51B7 Protocol Analysis (Issue #16)
-
-Complete reverse engineering of the GXFP51B7 sensor in MateBook X Pro 2020:
-
-- **Hardware Architecture**: EC-bridged MMIO mailbox at 0x40200000 (32KB window)
-- **Transport Layer**: Host → EC shared memory → EC → SPI → Goodix MCU
-- **Command Protocol**: Fully documented packet format with checksums
-- **Security Blocker**: TLS-PSK with SGX-sealed keys (per-device, CPU-bound)
-- **Authentication**: Requires RSA-2048 signed provisioning blobs from Goodix
-
-**Key Findings:**
-1. The sensor is **not an SPI slave** - it's a platform device requiring ACPI binding
-2. Layer A (mailbox transport) works - CHIP-ID command returns 0xE1E0
-3. Layer B (TLS-PSK) is blocked - PSK sealed to Intel SGX enclave
-4. No trust-on-first-use hole (unlike USB Goodix parts)
-5. Provisioning requires Goodix factory RSA private key
-
-See [Issue #16](https://github.com/PeshalaDilshan/OpenGoodixSPI/issues/16) for complete technical analysis.
-
-### Related Projects
-
-- **libfprint #112**: SPI Goodix protocol discussion (2020)
-- **libfprint-goodixtls**: Working driver for USB Goodix sensors
-- **goodix-fp-linux-dev**: USB Goodix reverse engineering tools
-
----
+<p align="center">
+  <sub>OpenGoodixSPI · experimental Linux SPI transport · GPL-2.0-only</sub>
+</p>
