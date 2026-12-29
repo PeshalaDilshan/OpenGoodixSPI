@@ -25,7 +25,7 @@ unload:
 test: test-python
 
 test-python:
-	$(PYTHON) -m unittest discover -s tests/protocol -p 'test_*.py' -v
+	$(PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
 
 lint-python:
 	$(PYTHON) -m compileall -q tools tests
