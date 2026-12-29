@@ -39,7 +39,10 @@ class DeviceResolutionTests(unittest.TestCase):
     ])
     @patch("tools.diagnostics.device.os.path.exists")
     def test_requires_explicit_selection_for_multiple_instances(self, exists, _glob):
-        exists.side_effect = lambda path: path != LEGACY_DEVICE
+        exists.side_effect = lambda path: path in {
+            "/dev/opengoodixspi-spi2.0",
+            "/dev/opengoodixspi-spi3.0",
+        }
         with self.assertRaisesRegex(RuntimeError, "Multiple OpenGoodixSPI instances"):
             resolve_device()
 
