@@ -42,7 +42,7 @@ Rules:
   `beta` when work needs isolation. Use focused names such as
   `feature/<topic>`, `fix/<topic>`, `docs/<topic>`, or
   `research/<topic>`.
-- Merge completed work into `beta) through reviewed pull requests. Small,
+- Merge completed work into `beta` through reviewed pull requests. Small,
   low-risk documentation-only changes may be committed directly to `beta`
   only when the repository owner explicitly requests it.
 - Never commit routine development directly to `main`.
