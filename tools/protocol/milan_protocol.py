@@ -11,6 +11,7 @@ OUTER_TLS = 0xB0
 NULL_CHECKSUM = 0x88
 CHECKSUM_SEED = 0xAA
 MAX_BODY_LENGTH = 0x7FFC
+GXFP51A0_OTP_SIZE = 64
 
 
 class ProtocolError(ValueError):
@@ -128,3 +129,32 @@ def build_chip_id_read() -> bytes:
 def build_firmware_version_read() -> bytes:
     """Read the MCU firmware version via the observed 0xA8 command."""
     return build_command(0xA8, b"\x00\x00")
+
+
+def build_sensor_otp_read() -> bytes:
+    """Read the 64-byte OTP block on the qualified GXFP51A0 / ST411 path."""
+    return build_command(0xA6, b"\\x00\\x00")
+
+
+def parse_gxfp51a0_sensor_serial(otp: bytes) -> str:
+    """Extract the leading ASCII serial field from a verified 64-byte OTP block.
+
+    The exact GXFP51A0 reference documents the serial at the start of OTP.
+    The field is NUL-terminated in the observed response; the remainder of the
+    calibration block is deliberately not interpreted here.
+    """
+    if len(otp) != GXFP51A0_OTP_SIZE:
+        raise ProtocolError(
+            f"GXFP51A0 OTP must be {GXFP51A0_OTP_SIZE} bytes, got {len(otp)}"
+        )
+
+    serial_field = otp.split(b"\\x00", 1)[0]
+    if not 1 <= len(serial_field) <= 16:
+        raise ProtocolError("OTP serial field has an unexpected length")
+    if any(byte < 0x21 or byte > 0x7E for byte in serial_field):
+        raise ProtocolError("OTP serial field is not printable ASCII")
+
+    try:
+        return serial_field.decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise ProtocolError("OTP serial field is not ASCII") from exc
