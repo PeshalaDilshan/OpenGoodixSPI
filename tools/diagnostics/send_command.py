@@ -6,6 +6,8 @@ import sys
 
 from pathlib import Path
 
+from device import resolve_device
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "protocol"))
 
 from milan_protocol import (
@@ -20,14 +22,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("hex_packet",
                         help="inner packet hex, including its length and checksum")
-    parser.add_argument("--device", default="/dev/opengoodixspi")
+    parser.add_argument("--device", default=None)
     args = parser.parse_args()
 
     try:
         packet = bytes.fromhex(args.hex_packet)
         validate_host_command(packet)
         parse_frame(build_outer_header(0xA0, len(packet)) + packet)
-        fd = os.open(args.device, os.O_WRONLY)
+        fd = os.open(resolve_device(args.device), os.O_WRONLY)
         try:
             written = os.write(fd, packet)
             if written != len(packet):
@@ -36,7 +38,7 @@ def main() -> int:
             os.close(fd)
         print(f"Sent {written} command bytes.")
         return 0
-    except (ValueError, OSError, ProtocolError) as exc:
+    except (ValueError, OSError, ProtocolError, RuntimeError) as exc:
         print(f"Command rejected: {exc}", file=sys.stderr)
         return 1
 
