@@ -1,36 +1,41 @@
 #!/usr/bin/env python3
+"""Send one complete Goodix inner command packet to the kernel transport."""
+import argparse
 import os
 import sys
-import binascii
 
-DEV_PATH = "/dev/opengoodixspi"
+from milan_protocol import (
+    ProtocolError,
+    build_outer_header,
+    parse_frame,
+    validate_host_command,
+)
 
-def main():
-    if len(sys.argv) < 2:
-        print(f"Usage: {sys.argv[0]} <hex_string>")
-        print(f"Example: {sys.argv[0]} AA00F0")
-        sys.exit(1)
 
-    hex_str = sys.argv[1]
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("hex_packet",
+                        help="inner packet hex, including its length and checksum")
+    parser.add_argument("--device", default="/dev/opengoodixspi")
+    args = parser.parse_args()
+
     try:
-        data = binascii.unhexlify(hex_str)
-    except binascii.Error:
-        print("❌ Error: Invalid hex string")
-        sys.exit(1)
+        packet = bytes.fromhex(args.hex_packet)
+        validate_host_command(packet)
+        parse_frame(build_outer_header(0xA0, len(packet)) + packet)
+        fd = os.open(args.device, os.O_WRONLY)
+        try:
+            written = os.write(fd, packet)
+            if written != len(packet):
+                raise OSError(f"short write: {written}/{len(packet)}")
+        finally:
+            os.close(fd)
+        print(f"Sent {written} command bytes.")
+        return 0
+    except (ValueError, OSError, ProtocolError) as exc:
+        print(f"Command rejected: {exc}", file=sys.stderr)
+        return 1
 
-    if not os.path.exists(DEV_PATH):
-        print(f"❌ Error: {DEV_PATH} not found.")
-        sys.exit(1)
-
-    print(f"📤 Sending {len(data)} bytes: {hex_str}")
-    
-    try:
-        fd = os.open(DEV_PATH, os.O_WRONLY)
-        os.write(fd, data)
-        os.close(fd)
-        print("✅ Sent.")
-    except OSError as e:
-        print(f"❌ Error: {e}")
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
