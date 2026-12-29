@@ -5,7 +5,7 @@
 ~~~text
 ACPI device profile
     -> Linux SPI controller + reset GPIO + IRQ
-    -> OpenGoodixSPI framed transport (/dev/opengoodixspi)
+    -> OpenGoodixSPI framed transport (/dev/opengoodixspi-<spi-device>)
     -> model-specific user-space Goodix protocol/session layer
     -> TLS and image acquisition
     -> native biometric backend
