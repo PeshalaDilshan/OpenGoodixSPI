@@ -23,8 +23,10 @@ Read the serial prefix from the GXFP51A0 / GF3658 ST411 64-byte OTP block:
 sudo python3 tools/diagnostics/read_sensor_serial.py
 ```
 
-The command checks profile ID 0x5100 and transport state before sending the
-documented read-only 0xA6 OTP request. The serial is masked by default. Use
+The command checks profile ID 0x5100 and transport state, then follows the
+documented NOP / DriverState Install / EVK version / chip-ID / OTP sequence.
+It verifies chip ID 0x2504 before reading the serial. It does not reset,
+flash firmware, provision the sensor or open TLS. The serial is masked by default. Use
 `--show-full` only when the full device-identifying value is genuinely needed:
 
 ```sh
