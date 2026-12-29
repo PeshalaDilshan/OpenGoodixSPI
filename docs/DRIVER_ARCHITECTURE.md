@@ -18,7 +18,9 @@ The kernel module owns bus framing, IRQ-driven reads, reset resources, locking, 
 
 Profiles are selected by ACPI ID. Each profile must specify settings actually verified for that hardware: SPI mode and CS polarity, maximum speed, reset resource mapping/polarity/timing, IRQ behaviour and protocol capability.
 
-Only GXFP51A0 currently enables active packet traffic. GXFP5187, GXFP3287 and the generic fallback bind in profile-only mode; they do not inherit GXFP51A0 reset or CS settings and reject transport reads/writes with EOPNOTSUPP.
+The profile registry is table-driven. GXFP51A0 currently enables active packet traffic. GXFP5187 and GXFP3287 have explicit passive profiles, but passive-profile binding is disabled by default and can be enabled with `enable_profile_only=1` for controlled discovery. Passive profiles do not call `spi_setup`, acquire GPIOs, request IRQs or exchange packets. They exist to validate profile matching and device-instance lifecycle without borrowing GXFP51A0 electrical settings. A profile becomes active only after its own bus, reset, IRQ and protocol behaviour is verified.
+
+Each profile has a stable internal profile ID and ACPI match ID. Each bound device receives a unique character-device/debugfs instance name derived from its Linux device name, so multiple supported sensors can coexist without node-name collisions.
 
 ## Character-device ABI
 
