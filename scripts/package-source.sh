@@ -31,7 +31,7 @@ git archive \
     "${tag}" \
     README.md CHANGELOG.md LICENSE CONTRIBUTING.md CODE_OF_CONDUCT.md \
     SECURITY.md SUPPORT.md CITATION.cff .editorconfig .gitignore Makefile \
-    driver docs tests tools .github \
+    driver docs tests tools scripts .github \
     > "${archive}"
 
 if tar -tzf "${archive}" | grep -Eiq 'FingerPrint_driver_1\.1\.124\.12|(^|/)([^/]+\.(dll|exe|cat|sys|bin))$'; then
