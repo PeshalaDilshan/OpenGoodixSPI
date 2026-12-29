@@ -26,7 +26,7 @@ The first active profile is GXFP51A0 / GF3658 ST411:
 | GXFP51A0 | Active transport profile | ST411 / ChicagoHS path; physical validation of this kernel module remains required. |
 | GXFP5187 | Registered passive profile | Opt-in only; no validated transport settings yet. |
 | GXFP3287 | Registered passive profile | Opt-in only; no validated transport settings yet. |
-| GXFP0000 | Profile-only | Passive fallback; no active commands. |
+| GXFP0000 | Not registered | Add only after identifying its hardware resources and protocol. |
 | GXFP51B7 | Unsupported by this SPI driver | EC/MMIO mailbox architecture, not a host-facing SPI slave. |
 | GDIX51C0 | Not registered | Different host-facing MCU integration despite shared 0x2504 / ChicagoHS sensor identity. |
 | GXFP5A8B | Research only | Independent bring-up is incomplete. |
