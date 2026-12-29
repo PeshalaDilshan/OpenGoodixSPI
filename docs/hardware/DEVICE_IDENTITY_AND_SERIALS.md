@@ -38,11 +38,12 @@ device name.
 ### GXFP51A0 / GF3658 ST411
 
 A GXFP51A0-specific user-space reader is implemented at
-`tools/diagnostics/read_sensor_serial.py`. It uses the documented read-only
-command `A6 03 00 00 00 01`, waits for the ACK and `0xA6` response, validates
-the outer and inner frame checksums, and requires a 64-byte OTP payload.
-It does not reset the device, update firmware, write provisioning data or
-start a TLS session.
+`tools/diagnostics/read_sensor_serial.py`. It follows the documented non-destructive host sequence: NOP, DriverState
+Install (`0x96`), NOP, EVK version query (`0xA8`), chip-ID query (`0x82`) and
+OTP read (`0xA6 03 00 00 00 01`). It checks the expected sensor chip ID `0x2504`,
+waits for the ACK and response frames, validates the outer and inner frame
+checksums, and requires a 64-byte OTP payload. It does not reset the device,
+update firmware, write provisioning data or start a TLS session.
 
 The GXFP51A0 protocol reference describes the initial OTP field as an ASCII
 sensor serial, terminated by NUL in the observed response. The reader extracts
