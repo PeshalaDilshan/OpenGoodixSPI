@@ -33,9 +33,12 @@
 
 #define DRIVER_NAME            "opengoodixspi"
 #define DRIVER_CLASS           "opengoodix"
-#define DRIVER_VERSION         "0.3.0"
-#define DRIVER_RELEASE_ID      "OGS-0.3.0"
-#define PROFILE_NAME_LEN       32
+#define DRIVER_VERSION         "0.3.1"
+#define DRIVER_RELEASE_ID      "OGS-0.3.1"
+#define DRIVER_SERIAL_NUMBER   "OGS-000001"
+#ifndef OPENGOODIX_BUILD_ID
+#define OPENGOODIX_BUILD_ID    "source-archive"
+#endif
 #define SPI_MAX_COMMAND_SIZE   32768U
 #define SPI_MAX_FRAME_SIZE     32768U
 #define SPI_READ_CHUNK_SIZE    4096U
@@ -47,6 +50,8 @@
 #define GOODIX_OUTER_READ      0xB0
 #define GOODIX_NULL_CHECKSUM   0x88
 #define GOODIX_CHECKSUM_SEED   0xAA
+
+static struct class *opengoodix_class;
 
 static bool debug_enabled;
 module_param(debug_enabled, bool, 0644);
@@ -140,7 +145,6 @@ struct opengoodix_data {
 	struct gpio_desc *reset_gpio;
 
 	struct cdev cdev;
-	struct class *class;
 	struct device *char_device;
 	char instance_name[64];
 	dev_t devt;
@@ -418,10 +422,14 @@ static int opengoodix_spi_read_frame(struct opengoodix_data *data)
 
 static int opengoodix_reset_device(struct opengoodix_data *data)
 {
-	if (!data->reset_gpio || !data->profile->reset_active_high)
+	if (!data->reset_gpio)
 		return -EOPNOTSUPP;
 
-	/* Active-high reset: assert HIGH, then release LOW and let the MCU boot. */
+	/*
+	 * The ACPI mapping translates the profile's physical polarity into
+	 * GPIO descriptor logical values. Logical 1 asserts reset for both
+	 * active-high and active-low boards.
+	 */
 	gpiod_set_value_cansleep(data->reset_gpio, 1);
 	msleep(data->profile->reset_assert_ms);
 	gpiod_set_value_cansleep(data->reset_gpio, 0);
@@ -754,16 +762,14 @@ static int opengoodix_configure_profile(struct spi_device *spi,
 {
 	int ret;
 
-	spi->bits_per_word = 8;
 	if (!profile->configure_spi)
 		return 0;
 
-	if (profile->configure_spi) {
-		spi->mode = SPI_MODE_0;
-		if (profile->cs_high)
-			spi->mode |= SPI_CS_HIGH;
-		spi->max_speed_hz = profile->max_speed_hz;
-	}
+	spi->bits_per_word = 8;
+	spi->mode = SPI_MODE_0;
+	if (profile->cs_high)
+		spi->mode |= SPI_CS_HIGH;
+	spi->max_speed_hz = profile->max_speed_hz;
 
 	ret = spi_setup(spi);
 	if (ret)
@@ -807,9 +813,82 @@ static int opengoodix_setup_reset_gpio(struct opengoodix_data *data)
 	return 0;
 }
 
+static ssize_t driver_serial_show(struct device *dev,
+			     struct device_attribute *attr, char *buf)
+{
+	(void)dev;
+	(void)attr;
+	return sysfs_emit(buf, "%s\\n", DRIVER_SERIAL_NUMBER);
+}
+
+static ssize_t driver_version_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	(void)dev;
+	(void)attr;
+	return sysfs_emit(buf, "%s\\n", DRIVER_VERSION);
+}
+
+static ssize_t build_id_show(struct device *dev,
+			 struct device_attribute *attr, char *buf)
+{
+	(void)dev;
+	(void)attr;
+	return sysfs_emit(buf, "%s\\n", OPENGOODIX_BUILD_ID);
+}
+
+static ssize_t profile_name_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	struct opengoodix_data *data = dev_get_drvdata(dev);
+
+	(void)attr;
+	if (!data)
+		return -ENODEV;
+	return sysfs_emit(buf, "%s\\n", data->profile->name);
+}
+
+static ssize_t profile_id_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct opengoodix_data *data = dev_get_drvdata(dev);
+
+	(void)attr;
+	if (!data)
+		return -ENODEV;
+	return sysfs_emit(buf, "0x%04x\\n", data->profile->profile_id);
+}
+
+static DEVICE_ATTR_RO(driver_serial);
+static DEVICE_ATTR_RO(driver_version);
+static DEVICE_ATTR_RO(build_id);
+static DEVICE_ATTR_RO(profile_name);
+static DEVICE_ATTR_RO(profile_id);
+
+static struct attribute *opengoodix_device_attrs[] = {
+	&dev_attr_driver_serial.attr,
+	&dev_attr_driver_version.attr,
+	&dev_attr_build_id.attr,
+	&dev_attr_profile_name.attr,
+	&dev_attr_profile_id.attr,
+	NULL,
+};
+
+static const struct attribute_group opengoodix_device_attr_group = {
+	.attrs = opengoodix_device_attrs,
+};
+
+static const struct attribute_group *opengoodix_device_groups[] = {
+	&opengoodix_device_attr_group,
+	NULL,
+};
+
 static int opengoodix_register_chardev(struct opengoodix_data *data)
 {
 	int ret;
+
+	if (!opengoodix_class)
+		return -ENODEV;
 
 	ret = alloc_chrdev_region(&data->devt, 0, 1, data->instance_name);
 	if (ret)
@@ -823,19 +902,10 @@ static int opengoodix_register_chardev(struct opengoodix_data *data)
 		return ret;
 	data->cdev_added = true;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	data->class = class_create(DRIVER_CLASS);
-#else
-	data->class = class_create(THIS_MODULE, DRIVER_CLASS);
-#endif
-	if (IS_ERR(data->class)) {
-		ret = PTR_ERR(data->class);
-		data->class = NULL;
-		return ret;
-	}
-
-	data->char_device = device_create(data->class, data->dev, data->devt,
-					  data, data->instance_name);
+data->char_device = device_create_with_groups(opengoodix_class, data->dev,
+						      data->devt, data,
+						      opengoodix_device_groups,
+						      "%s", data->instance_name);
 	if (IS_ERR(data->char_device)) {
 		ret = PTR_ERR(data->char_device);
 		data->char_device = NULL;
@@ -848,12 +918,8 @@ static int opengoodix_register_chardev(struct opengoodix_data *data)
 static void opengoodix_unregister_chardev(struct opengoodix_data *data)
 {
 	if (data->char_device) {
-		device_destroy(data->class, data->devt);
+		device_destroy(opengoodix_class, data->devt);
 		data->char_device = NULL;
-	}
-	if (data->class) {
-		class_destroy(data->class);
-		data->class = NULL;
 	}
 	if (data->cdev_added) {
 		cdev_del(&data->cdev);
@@ -1032,9 +1098,45 @@ static struct spi_driver opengoodix_driver = {
 	.id_table = opengoodix_spi_id,
 };
 
-module_spi_driver(opengoodix_driver);
+static int __init opengoodix_init(void)
+{
+	int ret;
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+	opengoodix_class = class_create(DRIVER_CLASS);
+#else
+	opengoodix_class = class_create(THIS_MODULE, DRIVER_CLASS);
+#endif
+	if (IS_ERR(opengoodix_class)) {
+		ret = PTR_ERR(opengoodix_class);
+		opengoodix_class = NULL;
+		return ret;
+	}
+
+	ret = spi_register_driver(&opengoodix_driver);
+	if (ret) {
+		class_destroy(opengoodix_class);
+		opengoodix_class = NULL;
+		return ret;
+	}
+
+	return 0;
+}
+
+static void __exit opengoodix_exit(void)
+{
+	spi_unregister_driver(&opengoodix_driver);
+	class_destroy(opengoodix_class);
+	opengoodix_class = NULL;
+}
+
+module_init(opengoodix_init);
+module_exit(opengoodix_exit);
 
 MODULE_AUTHOR("OpenGoodixSPI Contributors");
 MODULE_DESCRIPTION("OpenGoodixSPI multi-profile Goodix SPI transport driver");
+MODULE_VERSION(DRIVER_VERSION);
+MODULE_INFO(driver_serial, DRIVER_SERIAL_NUMBER);
 MODULE_INFO(release_id, DRIVER_RELEASE_ID);
+MODULE_INFO(build_id, OPENGOODIX_BUILD_ID);
 MODULE_LICENSE("GPL");
