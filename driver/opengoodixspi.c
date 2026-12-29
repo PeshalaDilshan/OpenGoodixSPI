@@ -801,7 +801,7 @@ static int opengoodix_setup_reset_gpio(struct opengoodix_data *data)
 		return ret;
 	}
 
-	/* GPIOD_OUT_HIGH asserts the active-high GXFP51A0 reset line. */
+	/* Logical output HIGH asserts reset; ACPI mapping applies the profile polarity. */
 	data->reset_gpio = devm_gpiod_get(data->dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(data->reset_gpio)) {
 		ret = PTR_ERR(data->reset_gpio);
