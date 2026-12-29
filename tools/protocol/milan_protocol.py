@@ -133,7 +133,7 @@ def build_firmware_version_read() -> bytes:
 
 def build_sensor_otp_read() -> bytes:
     """Read the 64-byte OTP block on the qualified GXFP51A0 / ST411 path."""
-    return build_command(0xA6, b"\\x00\\x00")
+    return build_command(0xA6, b"\x00\x00")
 
 
 def parse_gxfp51a0_sensor_serial(otp: bytes) -> str:
@@ -148,7 +148,7 @@ def parse_gxfp51a0_sensor_serial(otp: bytes) -> str:
             f"GXFP51A0 OTP must be {GXFP51A0_OTP_SIZE} bytes, got {len(otp)}"
         )
 
-    serial_field = otp.split(b"\\x00", 1)[0]
+    serial_field = otp.split(b"\x00", 1)[0]
     if not 1 <= len(serial_field) <= 16:
         raise ProtocolError("OTP serial field has an unexpected length")
     if any(byte < 0x21 or byte > 0x7E for byte in serial_field):
