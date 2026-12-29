@@ -17,7 +17,7 @@ class SensorSerialTests(unittest.TestCase):
         self.assertEqual(build_sensor_otp_read().hex(" "), "a6 03 00 00 00 01")
 
     def test_serial_is_masked_by_default(self):
-        self.assertEqual(mask_serial("S40666."), "S4***6.")
+        self.assertEqual(mask_serial("TEST123"), "TE***23")
 
     def test_short_serial_is_fully_masked(self):
         self.assertEqual(mask_serial("ABCD"), "****")
