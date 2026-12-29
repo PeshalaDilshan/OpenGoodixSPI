@@ -1,179 +1,284 @@
-# OpenGoodixSPI
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="OpenGoodixSPI — profile-driven Linux SPI transport for Goodix fingerprint modules" width="980">
+</p>
 
-![Linux kernel module](https://img.shields.io/badge/Linux-kernel%20module-blue)
-![License](https://img.shields.io/badge/license-GPL--2.0--only-green)
-[![CI](https://github.com/PeshalaDilshan/OpenGoodixSPI/actions/workflows/ci.yml/badge.svg)](https://github.com/PeshalaDilshan/OpenGoodixSPI/actions/workflows/ci.yml)
+<p align="center">
+  <a href="https://github.com/PeshalaDilshan/OpenGoodixSPI/actions/workflows/ci.yml"><img src="https://github.com/PeshalaDilshan/OpenGoodixSPI/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <img src="https://img.shields.io/badge/version-0.3.1--dev-orange" alt="Development version 0.3.1">
+  <img src="https://img.shields.io/badge/license-GPL--2.0--only-blue" alt="GPL-2.0-only">
+  <img src="https://img.shields.io/badge/platform-Linux-lightgrey" alt="Linux">
+  <a href="https://github.com/PeshalaDilshan/OpenGoodixSPI/stargazers"><img src="https://img.shields.io/github/stars/PeshalaDilshan/OpenGoodixSPI?style=flat&label=stars" alt="GitHub stars"></a>
+  <a href="https://github.com/PeshalaDilshan/OpenGoodixSPI/network/members"><img src="https://img.shields.io/github/forks/PeshalaDilshan/OpenGoodixSPI?style=flat&label=forks" alt="GitHub forks"></a>
+</p>
 
-OpenGoodixSPI is an experimental, profile-driven Linux SPI transport driver for
-Goodix fingerprint modules. It provides ACPI profile matching, profile-specific
-SPI configuration, reset GPIO handling, IRQ-driven frame reception, packet
-validation and a bounded character-device interface.
+<p align="center">
+  <a href="#overview">Overview</a> ·
+  <a href="#hardware-profiles">Hardware profiles</a> ·
+  <a href="#build-and-test">Build and test</a> ·
+  <a href="#diagnostics">Diagnostics</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-> **Project status:** this is a transport driver, not a complete fingerprint
-> authentication stack. Sensor initialization, calibration, TLS session
-> establishment, image acquisition/decoding, matching, enrollment, verification,
-> libfprint integration and desktop authentication are not complete. A profile
-> being present in the table does not mean that its hardware has passed
-> qualification.
+<p align="center">
+  <img src="docs/assets/project-status.svg" alt="OpenGoodixSPI project and hardware profile status" width="980">
+</p>
 
-## Current hardware profiles
+## Overview
 
-| ACPI ID | Profile status | Notes |
+OpenGoodixSPI is an experimental, profile-driven Linux kernel SPI transport
+driver for Goodix fingerprint modules that are not yet supported by the
+mainline Linux fingerprint stack.
+
+The project focuses on the hardware-facing layer:
+
+- ACPI device matching and per-hardware profile configuration.
+- SPI framing, chip-select behaviour and reset GPIO management.
+- Threaded IRQ reception with bounded buffering and backpressure.
+- Multi-device character-device instances and transport state reporting.
+- Validated frame parsing, with protocol tooling kept outside the kernel.
+
+**This is not a complete fingerprint driver or authentication stack.** TLS
+session setup, sensor calibration, image acquisition/decoding, enrollment,
+matching, libfprint integration and desktop authentication are separate work
+and are not currently provided by this kernel module.
+
+## Hardware profiles
+
+Profiles are deliberately independent. A shared Goodix vendor name or sensor
+chip ID does not prove that two modules use the same host MCU, firmware,
+electrical configuration or protocol sequence.
+
+| ACPI ID | OpenGoodixSPI status | Notes |
 |---|---|---|
-| GXFP51A0 | Active transport profile | GF3658 / ST411 path. Kernel-module and physical-board validation are still required before describing a target system as supported. |
-| GXFP5187 | Passive, unqualified | Discovery only when explicitly opted in. Does not configure SPI, acquire GPIOs, request IRQs or exchange frames. |
-| GXFP3287 | Passive, unqualified | Discovery only when explicitly opted in. Does not configure SPI, acquire GPIOs, request IRQs or exchange frames. |
+| GXFP51A0 | **Transport enabled** | GF3658 / ST411 profile. Active SPI transport configuration; end-to-end hardware qualification with this driver is still pending. |
+| GXFP5187 | Passive / unqualified | Optional profile-only discovery. Does not configure SPI, acquire GPIOs, request IRQs or exchange frames. |
+| GXFP3287 | Passive / unqualified | Optional profile-only discovery. Does not configure SPI, acquire GPIOs, request IRQs or exchange frames. |
+| GXFP0000 | Not registered | No verified hardware resource definition. |
+| GXFP51B7 | Unsupported | Uses an EC/MMIO mailbox architecture, not this SPI transport. |
+| GDIX51C0 | Not registered | Different host-facing MCU integration; requires its own profile. |
+| GXFP5A8B | Research only | Independent bring-up and qualification are incomplete. |
 
-GXFP0000 is not registered. GXFP51B7 uses a different EC/MMIO mailbox architecture.
-GDIX51C0 and GXFP5A8B require independent bring-up and must not inherit the
-GXFP51A0 settings. See the [hardware compatibility matrix](docs/hardware/HARDWARE_COMPATIBILITY.md)
-and [profile qualification process](docs/hardware/PROFILE_QUALIFICATION.md).
+See the [hardware compatibility matrix](docs/hardware/HARDWARE_COMPATIBILITY.md)
+and the [profile qualification checklist](docs/hardware/PROFILE_QUALIFICATION.md).
 
-## Transport features
+## Driver capabilities
 
-- Per-device profile data: ACPI ID, internal profile ID, SPI configuration,
-  reset resource index/polarity and reset timing.
-- One shared Linux device class with unique character-device and debugfs names
-  for multiple SPI instances.
-- Profile-aware reset handling using GPIO descriptor logical polarity.
-- Threaded IRQ reception, bounded 16-frame queue, backpressure and partial reads.
-- Outer-frame length/header validation and inner Goodix checksum validation.
-- Nonblocking reads, poll, reset recovery and open-file lifetime handling.
-- Firmware-update and production/provisioning command groups blocked in the
-  generic raw-write path.
-- No speculative command or firmware upload during probe.
-- Explicit GXFP51A0-only OTP serial diagnostic with profile gating, masked output and kernel-log redaction.
+| Area | Current implementation |
+|---|---|
+| Profile registry | Table-driven ACPI profile matching |
+| Multiple devices | Unique character-device and debugfs instances sharing one Linux device class |
+| SPI transport | Profile-specific SPI mode, chip-select polarity, speed and framed transfers |
+| Reset | ACPI GPIO resource mapping with profile-controlled polarity and timing |
+| IRQ handling | Threaded IRQ reception, bounded 16-frame queue and backpressure |
+| Frame validation | Outer header/length checks and inner Goodix checksum validation |
+| Userspace interface | Character-device read/write, poll(), ioctls and partial reads |
+| Safety controls | Blocks generic production/provisioning and firmware-update command groups |
+| Serial identity | Driver metadata plus a profile-gated GXFP51A0 sensor OTP diagnostic |
 
-## Driver identity
+The module does not automatically upload firmware or send speculative
+initialization commands during probe.
 
-OpenGoodixSPI uses three separate software identifiers:
+## Identity and serial numbers
 
-| Field | Current value | Meaning |
+OpenGoodixSPI keeps the driver identity separate from the physical sensor
+identity.
+
+| Identifier | Value | Purpose |
 |---|---|---|
-| Driver serial | OGS-000001 | Stable project/driver-line identifier. It is not a sensor serial. |
-| Driver version | 0.3.1 | Software release version. |
-| Release ID | OGS-0.3.1 | Human-readable release label. |
-| Build ID | 12-character Git commit | Traceable source revision embedded at build time; source archives report source-archive. |
+| Driver serial | OGS-000001 | Stable identifier for the OpenGoodixSPI driver line |
+| Driver version | 0.3.1 | Software version; currently unreleased |
+| Release ID | OGS-0.3.1 | Human-readable release identifier |
+| Build ID | Git revision | Identifies the source revision used to build the module |
 
-The serial, version, build ID and selected profile are exposed in the per-device
-sysfs directory under /sys/class/opengoodix/. The kernel module also exposes
-its metadata through modinfo.
+Driver metadata is available through modinfo and the per-device sysfs
+directory under /sys/class/opengoodix/.
 
-The sensor's hardware serial is a different value stored in device OTP. The
-GXFP51A0-only user-space diagnostic reads the documented serial prefix after
-checking the profile and chip ID; it masks the value by default and never
-prints or saves the full OTP block. No OTP read is performed automatically by
-the kernel at probe. See the [device identity and serial policy](docs/hardware/DEVICE_IDENTITY_AND_SERIALS.md).
+The **sensor hardware serial** is stored in OTP and is different from
+OGS-000001. A dedicated user-space diagnostic reads the documented serial
+prefix on the GXFP51A0 / ST411 profile only. It checks the selected profile and
+sensor chip ID, masks the serial by default, and never writes the complete OTP
+block to disk. The kernel redacts 0xA6 OTP response payloads from debugfs.
+
+Read the [device identity and serial policy](docs/hardware/DEVICE_IDENTITY_AND_SERIALS.md)
+before using the full-serial option or sharing diagnostics.
+
+## Build and test
+
+### Requirements
+
+- Linux development environment.
+- GCC and GNU Make.
+- Kernel headers matching the kernel you intend to build for.
+- Python 3.10 or newer for offline protocol tools and tests.
+
+### Build the kernel module
+
+From the repository root:
+
+~~~sh
+make modules
+~~~
+
+To specify a kernel-header tree explicitly:
+
+~~~sh
+make -C driver KERNEL_DIR="/lib/modules/$(uname -r)/build" modules
+~~~
+
+### Run offline checks
+
+~~~sh
+make check
+~~~
+
+This runs the Python compile check and offline test suite. It does not access
+the fingerprint sensor.
+
+| CI job | Coverage |
+|---|---|
+| Python offline checks | Python 3.10, 3.11, 3.12 and 3.13 |
+| Kernel module build | Ubuntu runner kernel headers, warnings enabled with W=1 |
+| Release script | Bash syntax validation |
+
+A passing build is not proof of physical sensor operation. The kernel module
+must still be tested on each target board and ACPI profile.
+
+### Load and inspect
+
+Review the ACPI binding and make sure another driver does not already own the
+SPI device before loading the module:
+
+~~~sh
+sudo insmod driver/opengoodixspi.ko
+ls -l /dev/opengoodixspi-*
+ls /sys/class/opengoodix/
+~~~
+
+Or use make load to build and load the module. Loading the active GXFP51A0
+profile applies its configured hardware reset sequence.
+
+Each bound device receives its own character-device node, named from the
+Linux SPI device instance, for example:
+
+~~~text
+/dev/opengoodixspi-spi0.0
+~~~
+
+TRANSPORT_READY means the host-side transport is registered. It does not
+mean the sensor has completed protocol initialization or is ready for
+biometric authentication.
+
+## Diagnostics
+
+Run tools from the repository root. When exactly one device is present, the
+diagnostics can discover it automatically. When multiple devices are bound,
+select one with --device.
+
+Check transport state:
+
+~~~sh
+sudo python3 tools/diagnostics/get_state.py
+~~~
+
+Read the documented firmware version and chip-ID register:
+
+~~~sh
+sudo python3 tools/diagnostics/read_chip_id.py
+~~~
+
+Read the GXFP51A0 sensor serial (masked by default):
+
+~~~sh
+sudo python3 tools/diagnostics/read_sensor_serial.py
+~~~
+
+The sensor-serial utility checks the profile and transport state, follows the
+documented GXFP51A0 host command sequence, and verifies chip ID 0x2504
+before requesting OTP. Displaying the full device-identifying serial requires
+the explicit root-only --show-full option.
+
+These utilities are low-level hardware diagnostics, not fingerprint enrollment
+or verification applications. The character device is a privileged raw
+hardware interface; do not grant access to untrusted local users.
+
+## Architecture
+
+The project keeps hardware transport separate from model-specific protocol
+work:
+
+~~~text
+ACPI hardware profile
+        |
+        v
+Linux SPI controller + reset GPIO + IRQ
+        |
+        v
+OpenGoodixSPI kernel transport
+        |
+        v
+Profile-specific userspace protocol layer
+        |
+        +--> TLS/session handling
+        +--> sensor initialization and calibration
+        +--> image acquisition and decoding
+        |
+        v
+libfprint / fprintd integration (future work)
+~~~
+
+The kernel module owns SPI transport, reset and IRQ resources, framing,
+buffering, locking and device lifetime. Model-specific initialization,
+credentials, TLS and biometric policy belong in userspace.
 
 ## Repository layout
 
-    .
-    ├── .github/                 # CI, issue forms and pull-request template
-    ├── driver/                  # Linux kernel module and DKMS packaging
-    ├── docs/
-    │   ├── architecture/        # Kernel boundary and character-device ABI
-    │   ├── development/         # Roadmap and engineering process
-    │   └── hardware/            # Compatibility and reverse-engineering findings
-    ├── research/              # Archived reverse-engineering tools and notes
-    ├── tests/
-    │   └── protocol/            # Offline protocol unit tests
-    └── tools/
-        ├── diagnostics/         # Hardware-facing diagnostic commands
-        └── protocol/            # Offline packet codec and validators
+~~~text
+.
+├── .github/                 # CI, issue templates and review workflow
+├── driver/                  # Linux kernel module and DKMS packaging
+├── docs/
+│   ├── architecture/        # Kernel boundary and character-device ABI
+│   ├── assets/              # README banner and status dashboard
+│   ├── development/         # Roadmap and release process
+│   ├── hardware/            # Profiles and reverse-engineering findings
+│   └── legal/               # Third-party material policy
+├── research/                # Archived tools and vendor reference material
+├── scripts/                 # Release packaging
+├── tests/                   # Offline protocol and tooling tests
+└── tools/
+    ├── diagnostics/         # Hardware-facing utilities
+    └── protocol/            # Offline packet codec and validators
+~~~
 
-Start at [the documentation index](docs/README.md). See [CHANGELOG.md](CHANGELOG.md) for changes, [CITATION.cff](CITATION.cff) for citation metadata, [tools/README.md](tools/README.md) for developer utilities, [research/](research/README.md) for archived investigations and [the third-party material policy](docs/legal/THIRD_PARTY_MATERIAL.md) for distribution restrictions.
+## Documentation
 
-## Build
+- [Documentation index](docs/README.md)
+- [Driver architecture and character-device ABI](docs/architecture/DRIVER_ARCHITECTURE.md)
+- [Hardware compatibility](docs/hardware/HARDWARE_COMPATIBILITY.md)
+- [GXFP51A0 research findings](docs/hardware/GXFP51A0_FINDINGS.md)
+- [Device identity and serial policy](docs/hardware/DEVICE_IDENTITY_AND_SERIALS.md)
+- [Development roadmap](docs/development/ROADMAP.md)
+- [Release process](docs/development/RELEASE_PROCESS.md)
+- [Third-party material policy](docs/legal/THIRD_PARTY_MATERIAL.md)
 
-Requirements: GCC, Make and headers matching the target kernel.
+## Contributing and security
 
-Build the kernel module:
+Contributions are welcome. New hardware profiles must include their own
+evidence for ACPI resources, SPI configuration, reset/IRQ behaviour and
+protocol framing. Do not copy electrical settings from another Goodix family
+without validating the complete host-facing module.
 
-    make modules
+Please read [CONTRIBUTING.md](CONTRIBUTING.md),
+[SECURITY.md](SECURITY.md), [SUPPORT.md](SUPPORT.md) and
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening a pull request or
+reporting a vulnerability.
 
-Build against an explicit kernel-header tree:
+Never publish full OTP serials, firmware secrets, TLS keys, provisioning
+material or unredacted fingerprint data.
 
-    make -C driver KERNEL_DIR=/usr/src/linux-headers-$(uname -r) modules
+---
 
-The build embeds the current Git commit as a build ID when the source tree has
-Git metadata. DKMS source archives without Git metadata use source-archive.
-
-## Source release archive
-
-From a clean checkout with an existing version tag, create an allowlisted source archive and SHA-256 file:
-
-    make release-archive TAG=v0.3.1
-
-The release script excludes the research archive and third-party Windows driver bundle. See the [release checklist](docs/development/RELEASE_PROCESS.md).
-
-## Offline checks
-
-These checks do not access physical hardware:
-
-    make check
-
-- make lint-python compile-checks the protocol tooling and tests.
-- make test runs offline packet codec tests.
-- make modules builds the out-of-tree kernel module.
-
-## Load and inspect
-
-Review the ACPI binding and ensure another driver does not own the SPI device
-before loading:
-
-    sudo insmod driver/opengoodixspi.ko
-    ls -l /dev/opengoodixspi-*
-    ls /sys/class/opengoodix/
-
-Use the instance-specific device node when running a diagnostic command. The
-node name is based on the Linux SPI device name, for example
-/dev/opengoodixspi-spi0.0.
-
-A state of TRANSPORT_READY means only that the host-side transport was
-registered. It does not mean that sensor initialization or biometric
-authentication is ready.
-
-## Character-device ABI
-
-Each active instance exposes one privileged character device.
-
-**Write:** one complete inner Goodix command packet:
-
-    command:u8 | inner_length:LE16 | payload | checksum:u8
-
-The inner length includes the checksum byte. Supported framing includes the
-0xAA complement, the observed 0x88 no-checksum marker and checksum-plus-one for
-no-ACK commands. The kernel adds the outer 0xA0 header and sends header and body
-as separate SPI messages with the observed 2 ms gap.
-
-**Read:** a complete outer response frame returned as a byte stream:
-
-    outer_type:u8 | body_length:LE16 | header_checksum:u8 | body[body_length]
-
-Reads may be partial. Continue until 4 + body_length bytes have been consumed.
-poll() reports queued response frames; O_NONBLOCK returns EAGAIN when no
-frame is ready. Outer 0xB0 contains TLS records; outbound TLS-record transmission
-and TLS session setup are deferred.
-
-GOODIX_IOC_RESET applies the selected profile's hardware reset sequence and
-clears queued frames. It does not send a soft-reset command or flash firmware.
-GOODIX_IOC_GET_STATE reports transport/profile state only.
-
-The device node is a privileged raw hardware interface. Do not grant it to
-untrusted local users.
-
-## Safety boundaries
-
-- No automatic firmware request or firmware update is performed.
-- The generic write path rejects production/provisioning (0xE*) and
-  firmware-update (0xF*) command groups.
-- A response frame is not necessarily a fingerprint image, and an IRQ is not
-  necessarily a finger-touch event.
-- Do not publish OTP contents, full hardware serials, TLS keys, provisioning
-  material or unredacted biometric payloads.
-
-## Contributing
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and
-[SUPPORT.md](SUPPORT.md) before submitting a patch. New ACPI IDs require their
-own evidence-backed profile and a sanitized hardware test report.
+<p align="center">
+  <sub>OpenGoodixSPI · experimental Linux SPI transport · GPL-2.0-only</sub>
+</p>
