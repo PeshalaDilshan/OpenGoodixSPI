@@ -12,6 +12,7 @@
 - [Hardware compatibility matrix](hardware/HARDWARE_COMPATIBILITY.md)
 - [GXFP51A0 findings and corrections](hardware/GXFP51A0_FINDINGS.md)
 - [Device identity and serial-number policy](hardware/DEVICE_IDENTITY_AND_SERIALS.md)
+- [Diagnostic tools](../tools/README.md)
 - [Hardware profile qualification checklist](hardware/PROFILE_QUALIFICATION.md)
 
 ## Legal and distribution
