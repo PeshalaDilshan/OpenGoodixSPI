@@ -90,18 +90,6 @@ static const struct opengoodix_profile profile_gxfp51a0 = {
 	.reset_settle_ms = 100,
 };
 
-static const struct opengoodix_profile profile_unqualified = {
-	.name = "unqualified Goodix SPI profile",
-	.transport_enabled = false,
-	.configure_spi = false,
-	.cs_high = false,
-	.max_speed_hz = 0,
-	.reset_crs_index = -1,
-	.reset_active_high = false,
-	.reset_assert_ms = 0,
-	.reset_settle_ms = 0,
-};
-
 struct opengoodix_frame {
 	struct list_head node;
 	size_t len;
@@ -847,7 +835,7 @@ static int opengoodix_probe(struct spi_device *spi)
 		return -ENODEV;
 	profile = (const struct opengoodix_profile *)match->driver_data;
 	if (!profile)
-		profile = &profile_unqualified;
+		return -ENODEV;
 
 	data = kzalloc(sizeof(*data), GFP_KERNEL);
 	if (!data)
@@ -910,9 +898,6 @@ static int opengoodix_probe(struct spi_device *spi)
 		ret = opengoodix_reset_device(data);
 		if (ret)
 			goto err_free_irq;
-	} else {
-		dev_warn(dev,
-			 "ACPI ID has no verified hardware profile; binding passively without SPI commands or reset\n");
 	}
 
 	ret = opengoodix_register_chardev(data);
@@ -978,9 +963,6 @@ static void opengoodix_remove(struct spi_device *spi)
 
 static const struct acpi_device_id opengoodix_acpi_match[] = {
 	{ "GXFP51A0", (kernel_ulong_t)&profile_gxfp51a0 },
-	{ "GXFP5187", (kernel_ulong_t)&profile_unqualified },
-	{ "GXFP3287", (kernel_ulong_t)&profile_unqualified },
-	{ "GXFP0000", (kernel_ulong_t)&profile_unqualified },
 	{ }
 };
 MODULE_DEVICE_TABLE(acpi, opengoodix_acpi_match);
