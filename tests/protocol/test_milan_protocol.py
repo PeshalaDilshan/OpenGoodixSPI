@@ -10,6 +10,8 @@ from tools.protocol.milan_protocol import (
     build_chip_id_read,
     build_firmware_version_read,
     build_nop,
+    build_sensor_otp_read,
+    parse_gxfp51a0_sensor_serial,
     build_outer_header,
     parse_frame,
     validate_host_command,
@@ -86,6 +88,31 @@ class MilanProtocolTests(unittest.TestCase):
         raw[3] = (raw[0] + raw[1] + raw[2]) & 0xFF
         with self.assertRaisesRegex(ProtocolError, "inner Goodix command length"):
             parse_frame(bytes(raw))
+
+
+    def test_sensor_otp_read_known_vector(self):
+        self.assertEqual(build_sensor_otp_read(), bytes.fromhex("a6 03 00 00 00 01"))
+
+    def test_extracts_ascii_serial_from_gxfp51a0_otp(self):
+        otp = b"TEST123\x00" + bytes(56)
+        self.assertEqual(parse_gxfp51a0_sensor_serial(otp), "TEST123")
+
+    def test_rejects_unexpected_otp_length(self):
+        with self.assertRaisesRegex(ProtocolError, "must be 64 bytes"):
+            parse_gxfp51a0_sensor_serial(bytes(63))
+
+    def test_rejects_non_printable_serial_prefix(self):
+        otp = b"TEST\x01" + bytes(58)
+        with self.assertRaisesRegex(ProtocolError, "printable ASCII"):
+            parse_gxfp51a0_sensor_serial(otp)
+
+    def test_validates_full_otp_response_frame(self):
+        otp = b"UNIT42\x00" + bytes(57)
+        response = build_command(0xA6, otp)
+        raw = build_outer_header(0xA0, len(response)) + response
+        frame = parse_frame(raw)
+        self.assertEqual(frame.body[0], 0xA6)
+        self.assertEqual(parse_gxfp51a0_sensor_serial(frame.body[3:-1]), "UNIT42")
 
 
 if __name__ == "__main__":
