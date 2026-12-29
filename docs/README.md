@@ -1,0 +1,19 @@
+# Documentation
+
+## Architecture and development
+
+- [Driver architecture and character-device ABI](architecture/DRIVER_ARCHITECTURE.md)
+- [Development roadmap](development/ROADMAP.md)
+
+## Hardware and protocol research
+
+- [Hardware compatibility matrix](hardware/HARDWARE_COMPATIBILITY.md)
+- [GXFP51A0 findings and corrections](hardware/GXFP51A0_FINDINGS.md)
+
+## Project policies
+
+- [Security policy](../SECURITY.md)
+- [Contributing guide](../CONTRIBUTING.md)
+- [Support policy](../SUPPORT.md)
+
+Documentation distinguishes externally reported hardware findings from validation performed with the OpenGoodixSPI kernel module. A profile must not be called supported until its own hardware acceptance criteria are met.
