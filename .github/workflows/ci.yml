@@ -3,22 +3,23 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  userspace-tests:
-    name: Protocol helper tests
+  offline-checks:
+    name: Python protocol checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Compile Python tools
-        run: python -m compileall -q tools
-      - name: Run protocol tests
+      - name: Compile tooling and tests
+        run: make lint-python
+      - name: Run offline protocol tests
         run: make test
 
   kernel-module:
