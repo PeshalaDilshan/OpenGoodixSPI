@@ -16,11 +16,11 @@ The kernel module owns bus framing, IRQ-driven reads, reset resources, locking, 
 
 ## Device profiles
 
-Profiles are selected by ACPI ID. Each profile must specify settings actually verified for that hardware: SPI mode and CS polarity, maximum speed, reset resource mapping/polarity/timing, IRQ behaviour and protocol capability.
+Profiles are selected by ACPI ID. Each profile must specify settings actually verified for that hardware: SPI mode and CS polarity, maximum speed, reset resource mapping/polarity/timing, IRQ behaviour and protocol capability. Reset polarity is represented through the ACPI GPIO descriptor mapping, so a logical active value asserts reset for either physical polarity.
 
 The profile registry is table-driven. GXFP51A0 currently enables active packet traffic. GXFP5187 and GXFP3287 have explicit passive profiles, but passive-profile binding is disabled by default and can be enabled with `enable_profile_only=1` for controlled discovery. Passive profiles do not call `spi_setup`, acquire GPIOs, request IRQs or exchange packets. They exist to validate profile matching and device-instance lifecycle without borrowing GXFP51A0 electrical settings. A profile becomes active only after its own bus, reset, IRQ and protocol behaviour is verified.
 
-Each profile has a stable internal profile ID and ACPI match ID. Each bound device receives a unique character-device/debugfs instance name derived from its Linux device name, so multiple supported sensors can coexist without node-name collisions.
+Each profile has a stable internal profile ID and ACPI match ID. The module creates one shared Linux device class during module initialization; probe creates a uniquely named character device and debugfs directory for each SPI instance. Creating a class per sensor would prevent a second device from binding. The per-instance sysfs directory publishes driver_serial, driver_version, build_id, profile_name and profile_id.
 
 ## Character-device ABI
 
@@ -50,6 +50,10 @@ Malformed headers are rejected before trusting their length. No speculative read
 
 - GOODIX_IOC_GET_STATE returns OFFLINE, PROFILE_ONLY, TRANSPORT_READY or ERROR. TRANSPORT_READY does not mean fingerprint authentication is ready.
 - GOODIX_IOC_RESET performs only the selected profile hardware reset sequence. It does not send a Goodix soft-reset command or flash firmware.
+
+## Identity metadata
+
+The stable driver-line serial is OGS-000001. Driver version and release ID identify the software release; build_id identifies the Git source revision used at compilation. These values are available through module metadata and the per-device sysfs attributes. Sensor OTP serials are separate, device-specific identifiers and are not read, stored or exposed by the kernel transport.
 
 ## Concurrency and lifetime rules
 
