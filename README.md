@@ -257,6 +257,7 @@ credentials, TLS and biometric policy belong in userspace.
 - [Driver architecture and character-device ABI](docs/architecture/DRIVER_ARCHITECTURE.md)
 - [Hardware compatibility](docs/hardware/HARDWARE_COMPATIBILITY.md)
 - [GXFP51A0 research findings](docs/hardware/GXFP51A0_FINDINGS.md)
+- [GXFP51A0 external transport and protocol reference](docs/hardware/GXFP51A0_EXTERNAL_REFERENCE.md)
 - [Device identity and serial policy](docs/hardware/DEVICE_IDENTITY_AND_SERIALS.md)
 - [Development roadmap](docs/development/ROADMAP.md)
 - [Release process](docs/development/RELEASE_PROCESS.md)
