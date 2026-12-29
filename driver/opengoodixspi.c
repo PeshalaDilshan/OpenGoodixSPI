@@ -417,6 +417,17 @@ static bool opengoodix_irq_line_asserted(struct opengoodix_data *data)
 	return asserted;
 }
 
+static void opengoodix_pause_irq(struct opengoodix_data *data, int irq,
+				 const char *reason)
+{
+	if (atomic_cmpxchg(&data->irq_backpressure, 0, 1) == 0) {
+		dev_warn_ratelimited(data->dev,
+				     "Pausing sensor IRQ after %s; use the reset ioctl to recover\n",
+				     reason);
+		disable_irq_nosync(irq);
+	}
+}
+
 static irqreturn_t opengoodix_irq_thread(int irq, void *dev_id)
 {
 	struct opengoodix_data *data = dev_id;
@@ -445,8 +456,11 @@ static irqreturn_t opengoodix_irq_thread(int irq, void *dev_id)
 			break;
 		ret = opengoodix_spi_read_frame(data);
 		if (ret) {
-			if (ret != -ENODATA)
+			if (ret != -ENODATA) {
+				WRITE_ONCE(data->state, STATE_ERROR);
 				dev_dbg(data->dev, "IRQ frame read failed: %d\n", ret);
+				opengoodix_pause_irq(data, irq, "invalid or failed SPI frame");
+			}
 			break;
 		}
 
@@ -455,6 +469,8 @@ static irqreturn_t opengoodix_irq_thread(int irq, void *dev_id)
 		if (!frame) {
 			dev_err_ratelimited(data->dev,
 					    "RX frame queue allocation failed\n");
+			WRITE_ONCE(data->state, STATE_ERROR);
+			opengoodix_pause_irq(data, irq, "RX queue allocation failure");
 			break;
 		}
 		INIT_LIST_HEAD(&frame->node);
