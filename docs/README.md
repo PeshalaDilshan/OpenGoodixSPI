@@ -5,6 +5,7 @@
 - [Driver architecture and character-device ABI](architecture/DRIVER_ARCHITECTURE.md)
 - [Development roadmap](development/ROADMAP.md)
 - [Release process](development/RELEASE_PROCESS.md)
+- [Changelog](../CHANGELOG.md)
 
 ## Hardware and protocol research
 
