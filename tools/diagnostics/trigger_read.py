@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
 """Wait for and display raw OpenGoodixSPI response-frame chunks."""
+
+import argparse
 import os
 import sys
 
-DEV_PATH = "/dev/opengoodixspi"
+from device import resolve_device
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", default=None,
+                        help="instance path; auto-discovery requires exactly one device")
+    args = parser.parse_args()
+
     try:
-        fd = os.open(DEV_PATH, os.O_RDONLY)
-    except OSError as exc:
-        print(f"Cannot open {DEV_PATH}: {exc}", file=sys.stderr)
+        device_path = resolve_device(args.device)
+        fd = os.open(device_path, os.O_RDONLY)
+    except (OSError, RuntimeError) as exc:
+        print(f"Cannot open {args.device or 'auto-discovery'}: {exc}",
+              file=sys.stderr)
         return 1
 
-    print("Waiting for Goodix response frames; IRQs are not necessarily finger-touch events.")
+    print(f"Waiting for Goodix response frames on {device_path}; IRQs are not necessarily finger-touch events.")
     try:
         while True:
             data = os.read(fd, 4096)
