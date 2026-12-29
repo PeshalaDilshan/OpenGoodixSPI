@@ -29,8 +29,8 @@ The allowlisted archive can be built locally with:
     make release-archive TAG=v0.3.1
 
 The command requires a clean checkout and an existing local Git tag. It excludes
-`research/` and the root-level vendor reference bundle by construction, then
-writes a SHA-256 checksum under `dist/`.
+`research/`, including the relocated Goodix Windows reference bundle, by
+construction, then writes a SHA-256 checksum under `dist/`.
 
 ## Required claims
 
