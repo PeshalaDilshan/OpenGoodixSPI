@@ -1,31 +1,32 @@
 #!/usr/bin/env python3
+"""Wait for and display raw OpenGoodixSPI response-frame chunks."""
 import os
 import sys
 
 DEV_PATH = "/dev/opengoodixspi"
 
-def main():
-    if not os.path.exists(DEV_PATH):
-        print(f"❌ Error: {DEV_PATH} not found. Is the driver loaded?")
-        sys.exit(1)
 
-    print(f"👆 Trigger active. Reading from {DEV_PATH}...")
-    print("   (This process will block until you touch the sensor)")
-    
+def main() -> int:
     try:
         fd = os.open(DEV_PATH, os.O_RDONLY)
+    except OSError as exc:
+        print(f"Cannot open {DEV_PATH}: {exc}", file=sys.stderr)
+        return 1
+
+    print("Waiting for Goodix response frames; IRQs are not necessarily finger-touch events.")
+    try:
         while True:
-            # This read blocks until the driver receives an interrupt from the hardware
-            data = os.read(fd, 128)
+            data = os.read(fd, 4096)
             if data:
-                print(f"✅ Touch detected! (Triggered SPI transfer of {len(data)} bytes)")
-            else:
-                # If driver returns 0 bytes, something might be wrong with the xfer
-                pass
+                print(f"Received {len(data)} bytes: {data[:32].hex(' ')}")
     except KeyboardInterrupt:
-        print("\nStopped.")
-    except OSError as e:
-        print(f"Error: {e}")
+        return 0
+    except OSError as exc:
+        print(f"Transport read failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        os.close(fd)
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
