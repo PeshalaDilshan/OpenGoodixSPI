@@ -35,31 +35,47 @@ The sensor serial is a per-device value stored in OTP on the sensor/module.
 It is distinct from the driver serial, driver version, build ID and Linux SPI
 device name.
 
-The current kernel transport does not read the OTP serial. It does not guess
-OTP addresses, read lengths or command sequences. Those details must be
-verified for each host MCU and sensor profile before a reader is implemented.
-The GXFP51A0, GXFP5187, GXFP3287 and GDIX51C0 paths must not be assumed to share
-the same OTP contract merely because they are Goodix devices.
+### GXFP51A0 / GF3658 ST411
 
-## Planned handling requirements
+A GXFP51A0-specific user-space reader is implemented at
+`tools/diagnostics/read_sensor_serial.py`. It uses the documented read-only
+command `A6 03 00 00 00 01`, waits for the ACK and `0xA6` response, validates
+the outer and inner frame checksums, and requires a 64-byte OTP payload.
+It does not reset the device, update firmware, write provisioning data or
+start a TLS session.
 
-A future OTP serial reader belongs in the profile-aware user-space protocol
-layer, not in the generic kernel transport. It must:
+The GXFP51A0 protocol reference describes the initial OTP field as an ASCII
+sensor serial, terminated by NUL in the observed response. The reader extracts
+only that prefix. It does not write the OTP block to disk or print the raw
+payload. The serial is masked by default; displaying the full value requires
+the explicit `--show-full` option.
 
-1. Use a verified command, address, length and response sequence for the exact
-   hardware profile.
-2. Validate response length and integrity before interpreting the value.
-3. Avoid reading or exporting unrelated OTP regions.
-4. Keep the full serial out of kernel logs, debugfs, crash reports and normal
+The reader refuses to send the command unless the selected sysfs profile ID
+is `0x5100` and the transport state is `TRANSPORT_READY`. When multiple
+sensors are bound, the user must select the device node with `--device`.
+The kernel suppresses the contents of `0xA6` response frames from debugfs
+logging, even when the debug parameter is enabled.
+
+Protocol evidence:
+- [GXFP51A0 protocol reference — OTP command and response](https://github.com/szlukabence/goodix-fingerprint-spi-linux/blob/main/docs/PROTOCOL.md)
+- [GXFP51A0 reference command sequence](https://github.com/szlukabence/goodix-fingerprint-spi-linux/blob/main/tools/framing.py)
+
+This implementation is specific to the GXFP51A0 / ST411 profile. It is not
+enabled for GXFP5187, GXFP3287, GDIX51C0 or other Goodix families. Their OTP
+layouts, MCU interfaces and command sequences must be separately verified.
+
+## Handling requirements
+
+1. Validate response length and integrity before interpreting the serial.
+2. Avoid reading or exporting unrelated OTP regions.
+3. Keep the full serial out of kernel logs, debugfs, crash reports and normal
    diagnostic output.
-5. Require explicit privileged access before returning the full value.
-6. Display a masked value by default; use a documented keyed hash only when a
-   stable pseudonymous identifier is needed.
-7. Never send serial values to telemetry or include them in public issue reports.
-
-No synthetic hardware serial will be generated when OTP is unavailable. A failed
-OTP read must be reported as unavailable, not replaced with the driver serial
-or an invented value.
+4. Require explicit privileged access before displaying the full value.
+5. Display a masked value by default.
+6. Never send serial values to telemetry or include them in public issue reports.
+7. Do not generate a synthetic hardware serial when OTP is unavailable. A
+   failed OTP read must be reported as unavailable, not replaced with the
+   driver serial or an invented value.
 
 ## User-visible inspection
 
@@ -73,5 +89,9 @@ bound instance:
     cat /sys/class/opengoodix/<instance>/profile_name
     cat /sys/class/opengoodix/<instance>/profile_id
 
-The hardware serial is not currently available from sysfs or the diagnostic
-utilities.
+Read the masked GXFP51A0 sensor serial with:
+
+    sudo python3 tools/diagnostics/read_sensor_serial.py
+
+Use `--show-full` only when the full device-identifying value is required.
+The raw 64-byte OTP block is not emitted by the utility.
