@@ -42,6 +42,7 @@ and [profile qualification process](docs/hardware/PROFILE_QUALIFICATION.md).
 - Firmware-update and production/provisioning command groups blocked in the
   generic raw-write path.
 - No speculative command or firmware upload during probe.
+- Explicit GXFP51A0-only OTP serial diagnostic with profile gating, masked output and kernel-log redaction.
 
 ## Driver identity
 
