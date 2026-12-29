@@ -33,6 +33,9 @@
 
 #define DRIVER_NAME            "opengoodixspi"
 #define DRIVER_CLASS           "opengoodix"
+#define DRIVER_VERSION         "0.3.0"
+#define DRIVER_RELEASE_ID      "OGS-0.3.0"
+#define PROFILE_NAME_LEN       32
 #define SPI_MAX_COMMAND_SIZE   32768U
 #define SPI_MAX_FRAME_SIZE     32768U
 #define SPI_READ_CHUNK_SIZE    4096U
@@ -47,6 +50,10 @@
 
 static bool debug_enabled;
 module_param(debug_enabled, bool, 0644);
+static bool enable_profile_only;
+module_param(enable_profile_only, bool, 0644);
+MODULE_PARM_DESC(enable_profile_only,
+		 "Allow binding devices with known but not yet validated passive profiles (default: false)");
 MODULE_PARM_DESC(debug_enabled,
 		 "Log the first 32 bytes of each SPI frame to debugfs (default: false)");
 
@@ -59,6 +66,8 @@ enum opengoodix_state {
 
 struct opengoodix_profile {
 	const char *name;
+	const char *acpi_id;
+	u32 profile_id;
 	bool transport_enabled;
 	bool configure_spi;
 	bool cs_high;
@@ -80,6 +89,8 @@ struct opengoodix_profile {
  */
 static const struct opengoodix_profile profile_gxfp51a0 = {
 	.name = "GXFP51A0 / GF3658 ST411",
+	.acpi_id = "GXFP51A0",
+	.profile_id = 0x5100,
 	.transport_enabled = true,
 	.configure_spi = true,
 	.cs_high = true,
@@ -88,6 +99,30 @@ static const struct opengoodix_profile profile_gxfp51a0 = {
 	.reset_active_high = true,
 	.reset_assert_ms = 10,
 	.reset_settle_ms = 100,
+};
+
+/* Passive profiles are deliberately opt-in until their electrical and
+ * protocol characteristics have been verified on the target hardware. */
+static const struct opengoodix_profile profile_gxfp5187 = {
+	.name = "GXFP5187 (unqualified)",
+	.acpi_id = "GXFP5187",
+	.profile_id = 0x5187,
+	.transport_enabled = false,
+	.configure_spi = false,
+	.cs_high = false,
+	.max_speed_hz = 0,
+	.reset_crs_index = -1,
+};
+
+static const struct opengoodix_profile profile_gxfp3287 = {
+	.name = "GXFP3287 (unqualified)",
+	.acpi_id = "GXFP3287",
+	.profile_id = 0x3287,
+	.transport_enabled = false,
+	.configure_spi = false,
+	.cs_high = false,
+	.max_speed_hz = 0,
+	.reset_crs_index = -1,
 };
 
 struct opengoodix_frame {
@@ -107,6 +142,7 @@ struct opengoodix_data {
 	struct cdev cdev;
 	struct class *class;
 	struct device *char_device;
+	char instance_name[64];
 	dev_t devt;
 	bool chrdev_region_allocated;
 	bool cdev_added;
@@ -735,8 +771,12 @@ static int opengoodix_configure_profile(struct spi_device *spi,
 
 static int opengoodix_setup_reset_gpio(struct opengoodix_data *data)
 {
-	static const struct acpi_gpio_params reset_params = { 1, 0, false };
-	static const struct acpi_gpio_mapping reset_mapping[] = {
+	struct acpi_gpio_params reset_params = {
+		.crs_entry_index = data->profile->reset_crs_index,
+		.line_index = 0,
+		.active_low = !data->profile->reset_active_high,
+	};
+	struct acpi_gpio_mapping reset_mapping[] = {
 		{ "reset-gpios", &reset_params, 1 },
 		{ }
 	};
@@ -768,7 +808,7 @@ static int opengoodix_register_chardev(struct opengoodix_data *data)
 {
 	int ret;
 
-	ret = alloc_chrdev_region(&data->devt, 0, 1, DRIVER_NAME);
+	ret = alloc_chrdev_region(&data->devt, 0, 1, data->instance_name);
 	if (ret)
 		return ret;
 	data->chrdev_region_allocated = true;
@@ -792,7 +832,7 @@ static int opengoodix_register_chardev(struct opengoodix_data *data)
 	}
 
 	data->char_device = device_create(data->class, data->dev, data->devt,
-					  data, DRIVER_NAME);
+					  data, data->instance_name);
 	if (IS_ERR(data->char_device)) {
 		ret = PTR_ERR(data->char_device);
 		data->char_device = NULL;
@@ -836,6 +876,8 @@ static int opengoodix_probe(struct spi_device *spi)
 	profile = (const struct opengoodix_profile *)match->driver_data;
 	if (!profile)
 		return -ENODEV;
+	if (!profile->transport_enabled && !enable_profile_only)
+		return -ENODEV;
 
 	data = kzalloc(sizeof(*data), GFP_KERNEL);
 	if (!data)
@@ -849,6 +891,8 @@ static int opengoodix_probe(struct spi_device *spi)
 	}
 	data->spi = spi;
 	data->profile = profile;
+	snprintf(data->instance_name, sizeof(data->instance_name),
+		 "%s-%s", DRIVER_NAME, dev_name(dev));
 	data->state = profile->transport_enabled ?
 		STATE_TRANSPORT_READY : STATE_PROFILE_ONLY;
 	mutex_init(&data->io_lock);
@@ -904,7 +948,7 @@ static int opengoodix_probe(struct spi_device *spi)
 	if (ret)
 		goto err_free_irq;
 
-	data->debugfs_dir = debugfs_create_dir(DRIVER_NAME, NULL);
+	data->debugfs_dir = debugfs_create_dir(data->instance_name, NULL);
 	if (!IS_ERR_OR_NULL(data->debugfs_dir))
 		debugfs_create_file("spi_log", 0400, data->debugfs_dir, data,
 				    &opengoodix_debugfs_fops);
@@ -963,6 +1007,8 @@ static void opengoodix_remove(struct spi_device *spi)
 
 static const struct acpi_device_id opengoodix_acpi_match[] = {
 	{ "GXFP51A0", (kernel_ulong_t)&profile_gxfp51a0 },
+	{ "GXFP5187", (kernel_ulong_t)&profile_gxfp5187 },
+	{ "GXFP3287", (kernel_ulong_t)&profile_gxfp3287 },
 	{ }
 };
 MODULE_DEVICE_TABLE(acpi, opengoodix_acpi_match);
@@ -986,6 +1032,7 @@ static struct spi_driver opengoodix_driver = {
 module_spi_driver(opengoodix_driver);
 
 MODULE_AUTHOR("OpenGoodixSPI Contributors");
-MODULE_DESCRIPTION("Profile-aware Goodix SPI transport driver");
+MODULE_DESCRIPTION("OpenGoodixSPI multi-profile Goodix SPI transport driver");
+MODULE_VERSION(DRIVER_VERSION);
 MODULE_LICENSE("GPL");
-MODULE_VERSION("0.2.0");
+MODULE_VERSION(DRIVER_VERSION);
