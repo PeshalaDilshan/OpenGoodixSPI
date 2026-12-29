@@ -26,7 +26,8 @@ validation and a bounded character-device interface.
 
 GXFP0000 is not registered. GXFP51B7 uses a different EC/MMIO mailbox architecture.
 GDIX51C0 and GXFP5A8B require independent bring-up and must not inherit the
-GXFP51A0 settings. See the [hardware compatibility matrix](docs/hardware/HARDWARE_COMPATIBILITY.md).
+GXFP51A0 settings. See the [hardware compatibility matrix](docs/hardware/HARDWARE_COMPATIBILITY.md)
+and [profile qualification process](docs/hardware/PROFILE_QUALIFICATION.md).
 
 ## Transport features
 
@@ -58,7 +59,8 @@ sysfs directory under /sys/class/opengoodix/. The kernel module also exposes
 its metadata through modinfo.
 
 The sensor's hardware serial is a different value stored in device OTP. This
-transport revision does not read or expose it. OTP access will be added only
+transport revision does not read or expose it. See the
+[device identity and serial policy](docs/hardware/DEVICE_IDENTITY_AND_SERIALS.md). OTP access will be added only
 after the exact profile-specific read procedure and offsets are verified. A
 future reader must keep the full value out of kernel logs, debugfs and public
 diagnostic output.
