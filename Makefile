@@ -1,5 +1,7 @@
-all:
-	$(MAKE) -C driver
+.PHONY: all modules clean load unload sign test
+
+all modules:
+	$(MAKE) -C driver modules
 
 sign:
 	$(MAKE) -C driver sign
@@ -7,9 +9,12 @@ sign:
 clean:
 	$(MAKE) -C driver clean
 
-load:
+load: modules
 	-sudo rmmod opengoodixspi
 	sudo insmod driver/opengoodixspi.ko
 
 unload:
 	sudo rmmod opengoodixspi
+
+test:
+	python3 -m unittest discover -s tools/tests -v
