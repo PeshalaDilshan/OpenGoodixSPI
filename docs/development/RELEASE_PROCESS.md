@@ -24,6 +24,14 @@ This checklist defines the minimum release gates for an OpenGoodixSPI version. A
 5. Publish release notes describing supported profiles, kernel range, installation/rollback steps and known limitations.
 6. Verify the published archive and checksums from a clean download.
 
+The allowlisted archive can be built locally with:
+
+    make release-archive TAG=v0.3.1
+
+The command requires a clean checkout and an existing local Git tag. It excludes
+`research/` and the root-level vendor reference bundle by construction, then
+writes a SHA-256 checksum under `dist/`.
+
 ## Required claims
 
 Report these outcomes separately:
