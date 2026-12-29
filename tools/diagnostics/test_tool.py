@@ -15,7 +15,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "protocol"))
 
-from device import resolve_device
+try:
+    from .device import resolve_device
+except ImportError:
+    from device import resolve_device
 
 from milan_protocol import (
     ProtocolError,
