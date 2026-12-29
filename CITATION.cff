@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use OpenGoodixSPI in research, please cite this software."
+title: "OpenGoodixSPI"
+type: software
+authors:
+  - family-names: Dilshan
+    given-names: Peshala
+version: 0.3.1
+license: GPL-2.0-only
+repository-code: "https://github.com/PeshalaDilshan/OpenGoodixSPI"
+url: "https://github.com/PeshalaDilshan/OpenGoodixSPI"
