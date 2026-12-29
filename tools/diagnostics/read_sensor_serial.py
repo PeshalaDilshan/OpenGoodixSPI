@@ -25,6 +25,10 @@ from tools.protocol.milan_protocol import (
     GXFP51A0_OTP_SIZE,
     ProtocolError,
     build_sensor_otp_read,
+    build_nop,
+    build_driver_install,
+    build_firmware_version_read,
+    build_chip_id_read,
     parse_frame,
     parse_gxfp51a0_sensor_serial,
 )
@@ -99,25 +103,47 @@ def read_frame(fd: int, deadline: float):
     return parse_frame(header + body)
 
 
-def read_otp_response(fd: int, timeout: float) -> bytes:
-    """Wait through any ACK frames and return only the validated 64-byte OTP."""
+
+def wait_for_ack(fd: int, command_id: int, timeout: float) -> None:
+    """Wait for the matching Goodix ACK frame, ignoring unrelated queued frames."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         frame = read_frame(fd, deadline)
-        if frame.is_tls or not frame.body or frame.body[0] != 0xA6:
-            continue
+        body = frame.body
+        if (not frame.is_tls and len(body) >= 5 and body[0] == 0xB0
+                and body[3] == command_id):
+            return
+    raise TimeoutError(f"no ACK for command 0x{command_id:02x}")
 
-        if len(frame.body) != 3 + GXFP51A0_OTP_SIZE + 1:
-            raise ProtocolError(
-                f"unexpected GXFP51A0 OTP response size: {len(frame.body)}"
-            )
-        if int.from_bytes(frame.body[1:3], "little") != GXFP51A0_OTP_SIZE + 1:
-            raise ProtocolError("unexpected GXFP51A0 OTP inner length")
 
-        # Return only the payload. The full response is never printed or saved.
-        return frame.body[3:-1]
+def wait_for_response(fd: int, command_id: int, timeout: float):
+    """Wait for a validated non-TLS command response."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        frame = read_frame(fd, deadline)
+        if not frame.is_tls and frame.body and frame.body[0] == command_id:
+            return frame
+    raise TimeoutError(f"no response for command 0x{command_id:02x}")
 
-    raise TimeoutError("no 0xA6 OTP response arrived before the deadline")
+
+def send_command(fd: int, label: str, packet: bytes) -> None:
+    written = os.write(fd, packet)
+    if written != len(packet):
+        raise OSError(f"short {label} command write: {written}/{len(packet)}")
+
+
+def read_otp_response(fd: int, timeout: float) -> bytes:
+    """Wait through any ACK frames and return only the validated 64-byte OTP."""
+    frame = wait_for_response(fd, 0xA6, timeout)
+    if len(frame.body) != 3 + GXFP51A0_OTP_SIZE + 1:
+        raise ProtocolError(
+            f"unexpected GXFP51A0 OTP response size: {len(frame.body)}"
+        )
+    if int.from_bytes(frame.body[1:3], "little") != GXFP51A0_OTP_SIZE + 1:
+        raise ProtocolError("unexpected GXFP51A0 OTP inner length")
+
+    # Return only the payload. The full response is never printed or saved.
+    return frame.body[3:-1]
 
 
 def mask_serial(serial: str) -> str:
@@ -157,13 +183,28 @@ def main() -> int:
     try:
         driver_serial = require_gxfp51a0(device_path, fd)
 
-        # This is an explicit, read-only command documented for GXFP51A0/ST411.
-        # No reset, firmware update, provisioning or TLS operation is performed.
-        command = build_sensor_otp_read()
-        written = os.write(fd, command)
-        if written != len(command):
-            raise OSError(f"short OTP command write: {written}/{len(command)}")
+        # Follow the documented GXFP51A0/ST411 host command preamble:
+        # NOP -> DriverState::Install -> NOP -> EVK version -> chip ID -> OTP.
+        # This does not reset, flash, provision or open a TLS session.
+        send_command(fd, "initial NOP", build_nop())
+        send_command(fd, "driver-state install", build_driver_install())
+        wait_for_ack(fd, 0x96, args.timeout)
+        send_command(fd, "post-install NOP", build_nop())
 
+        send_command(fd, "EVK version query", build_firmware_version_read())
+        wait_for_response(fd, 0xA8, args.timeout)
+
+        send_command(fd, "sensor chip-ID query", build_chip_id_read())
+        chip_frame = wait_for_response(fd, 0x82, args.timeout)
+        if len(chip_frame.body) < 6:
+            raise ProtocolError("chip-ID response is too short")
+        chip_id = int.from_bytes(chip_frame.body[4:6], "little")
+        if chip_id != 0x2504:
+            raise RuntimeError(
+                f"unexpected sensor chip ID 0x{chip_id:04x}; refusing OTP read"
+            )
+
+        send_command(fd, "OTP read", build_sensor_otp_read())
         otp = read_otp_response(fd, args.timeout)
         serial = parse_gxfp51a0_sensor_serial(otp)
 
