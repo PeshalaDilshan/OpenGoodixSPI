@@ -59,12 +59,11 @@ The serial, version, build ID and selected profile are exposed in the per-device
 sysfs directory under /sys/class/opengoodix/. The kernel module also exposes
 its metadata through modinfo.
 
-The sensor's hardware serial is a different value stored in device OTP. This
-transport revision does not read or expose it. See the
-[device identity and serial policy](docs/hardware/DEVICE_IDENTITY_AND_SERIALS.md). OTP access will be added only
-after the exact profile-specific read procedure and offsets are verified. A
-future reader must keep the full value out of kernel logs, debugfs and public
-diagnostic output.
+The sensor's hardware serial is a different value stored in device OTP. The
+GXFP51A0-only user-space diagnostic reads the documented serial prefix after
+checking the profile and chip ID; it masks the value by default and never
+prints or saves the full OTP block. No OTP read is performed automatically by
+the kernel at probe. See the [device identity and serial policy](docs/hardware/DEVICE_IDENTITY_AND_SERIALS.md).
 
 ## Repository layout
 
