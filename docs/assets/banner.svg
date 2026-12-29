@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 190" role="img" aria-labelledby="title desc">
+  <title id="title">OpenGoodixSPI</title>
+  <desc id="desc">An open Linux SPI transport driver for Goodix fingerprint modules, with profile-driven hardware support.</desc>
+  <style>
+    :root{--bg:#0d1117;--panel:#161b22;--fg:#f0f6fc;--muted:#a7b2bf;--line:#30363d;--accent:#58a6ff;--accent2:#7ee787;--chip:#212936}
+    @media(prefers-color-scheme:light){:root{--bg:#f6f8fa;--panel:#fff;--fg:#17202b;--muted:#576574;--line:#d0d7de;--accent:#0969da;--accent2:#1a7f37;--chip:#eef4fb}}
+    text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;fill:var(--fg)}
+    .title{font-size:36px;font-weight:700;letter-spacing:-.7px}
+    .subtitle{font-size:15px;fill:var(--muted)}
+    .chip{font-size:10px;font-weight:700;letter-spacing:1px}
+  </style>
+  <rect width="980" height="190" rx="14" fill="var(--bg)"/>
+  <rect x="1" y="1" width="978" height="188" rx="13" fill="none" stroke="var(--line)"/>
+  <rect x="22" y="22" width="146" height="146" rx="22" fill="var(--panel)" stroke="var(--line)"/>
+  <g transform="translate(95 94)" fill="none" stroke="var(--accent)" stroke-width="3.2" stroke-linecap="round">
+    <path d="M0 42V28"/>
+    <path d="M-17 35V17c0-10 7-17 17-17s17 7 17 17v18"/>
+    <path d="M-31 27V17C-31 0-18-14 0-14S31 0 31 17v10"/>
+    <path d="M-43 13c2-26 19-43 43-43s41 17 43 43"/>
+    <path d="M-7 42V27c0-5 3-8 7-8s7 3 7 8v15" stroke="var(--accent2)"/>
+    <path d="M-25 43V22c0-7 4-12 10-14M25 43V22c0-7-4-12-10-14" stroke="var(--accent2)"/>
+  </g>
+  <text class="title" x="198" y="75">OpenGoodixSPI</text>
+  <text class="subtitle" x="200" y="105">Profile-driven Linux SPI transport for Goodix fingerprint modules</text>
+  <g transform="translate(200 128)">
+    <rect width="137" height="27" rx="7" fill="var(--chip)" stroke="var(--line)"/>
+    <text class="chip" x="68.5" y="17" text-anchor="middle">LINUX KERNEL</text>
+    <rect x="147" width="139" height="27" rx="7" fill="var(--chip)" stroke="var(--line)"/>
+    <text class="chip" x="216.5" y="17" text-anchor="middle">SPI TRANSPORT</text>
+    <rect x="296" width="112" height="27" rx="7" fill="var(--chip)" stroke="var(--line)"/>
+    <text class="chip" x="352" y="17" text-anchor="middle">MULTI-PROFILE</text>
+    <rect x="418" width="112" height="27" rx="7" fill="var(--chip)" stroke="var(--line)"/>
+    <text class="chip" x="474" y="17" text-anchor="middle">GPL-2.0-ONLY</text>
+  </g>
+  <text x="952" y="172" text-anchor="end" font-size="10" fill="var(--muted)">EXPERIMENTAL DEVELOPMENT</text>
+</svg>

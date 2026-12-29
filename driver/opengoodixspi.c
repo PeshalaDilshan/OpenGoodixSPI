@@ -1,310 +1,680 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * OpenGoodixSPI - Experimental Linux kernel driver for Goodix SPI fingerprint sensors
+ * OpenGoodixSPI - profile-aware Goodix SPI transport driver.
  *
- * Copyright (C) 2024 OpenGoodixSPI Contributors
+ * The kernel module owns the SPI transport, ACPI reset GPIO and IRQ path.
+ * Protocol state, TLS and biometric matching belong in the user-space
+ * libfprint backend.  Never flash firmware as a side effect of probe.
  */
 
-#include <linux/module.h>
-#include <linux/kernel.h>
-#include <linux/init.h>
-#include <linux/spi/spi.h>
 #include <linux/acpi.h>
 #include <linux/cdev.h>
-#include <linux/fs.h>
+#include <linux/compat.h>
+#include <linux/debugfs.h>
+#include <linux/delay.h>
 #include <linux/device.h>
-#include <linux/slab.h>
+#include <linux/fs.h>
+#include <linux/gpio/consumer.h>
+#include <linux/interrupt.h>
+#include <linux/kfifo.h>
+#include <linux/kref.h>
+#include <linux/list.h>
+#include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/poll.h>
+#include <linux/slab.h>
+#include <linux/spi/spi.h>
 #include <linux/uaccess.h>
 #include <linux/version.h>
-#include <linux/interrupt.h>
-#include <linux/mod_devicetable.h>
-#include <linux/debugfs.h>
-#include <linux/kfifo.h>
 #include <linux/wait.h>
-#include <linux/poll.h>
-#include <linux/firmware.h>
-#include <linux/delay.h>
+#include <linux/unaligned.h>
 
 #include "opengoodix.h"
 
-#define DRIVER_NAME "opengoodixspi"
-#define DRIVER_CLASS "opengoodix"
-#define SPI_BUF_SIZE 4096
+#define DRIVER_NAME            "opengoodixspi"
+#define DRIVER_CLASS           "opengoodix"
+#define DRIVER_VERSION         "0.3.1"
+#define DRIVER_RELEASE_ID      "OGS-0.3.1"
+#define DRIVER_SERIAL_NUMBER   "OGS-000001"
+#ifndef OPENGOODIX_BUILD_ID
+#define OPENGOODIX_BUILD_ID    "source-archive"
+#endif
+#define SPI_MAX_COMMAND_SIZE   32768U
+#define SPI_MAX_FRAME_SIZE     32768U
+#define SPI_READ_CHUNK_SIZE    4096U
+#define LOG_FIFO_SIZE          4096U
+#define RX_QUEUE_DEPTH         16U
+#define RX_QUEUE_RESUME_DEPTH  8U
+#define RX_DRAIN_MAX_FRAMES    RX_QUEUE_DEPTH
+#define GOODIX_OUTER_WRITE     0xA0
+#define GOODIX_OUTER_READ      0xB0
+#define GOODIX_NULL_CHECKSUM   0x88
+#define GOODIX_CHECKSUM_SEED   0xAA
 
-static bool debug_enabled = true;
+static struct class *opengoodix_class;
+
+static bool debug_enabled;
 module_param(debug_enabled, bool, 0644);
-MODULE_PARM_DESC(debug_enabled, "Enable debug logging");
-
-/*
- * Protocol Constants (Reverse Engineered)
- * Based on analysis of Windows Driver 1.1.124.12 and live traffic.
- */
-#define GOODIX_CMD_RESET    0x0C
-#define GOODIX_CMD_WAKE     0xB0
-#define GOODIX_CMD_CHIP_ID  0xF0
+static bool enable_profile_only;
+module_param(enable_profile_only, bool, 0644);
+MODULE_PARM_DESC(enable_profile_only,
+		 "Allow binding devices with known but not yet validated passive profiles (default: false)");
+MODULE_PARM_DESC(debug_enabled,
+		 "Log the first 32 bytes of each SPI frame to debugfs (default: false)");
 
 enum opengoodix_state {
-	STATE_UNINITIALIZED,
-	STATE_BOOTLOADER,
-	STATE_READY,
-	STATE_ERROR,
+	STATE_OFFLINE = OPENGOODIX_STATE_OFFLINE,
+	STATE_PROFILE_ONLY = OPENGOODIX_STATE_PROFILE_ONLY,
+	STATE_TRANSPORT_READY = OPENGOODIX_STATE_TRANSPORT_READY,
+	STATE_ERROR = OPENGOODIX_STATE_ERROR,
+};
+
+struct opengoodix_profile {
+	const char *name;
+	const char *acpi_id;
+	u32 profile_id;
+	bool transport_enabled;
+	bool configure_spi;
+	bool cs_high;
+	u32 max_speed_hz;
+	int reset_crs_index;
+	bool reset_active_high;
+	u32 reset_assert_ms;
+	u32 reset_settle_ms;
 };
 
 /*
- * struct opengoodix_data - Private driver context
- * @spi: Pointer to the SPI device
- * @dev: Pointer to the struct device
- * @cdev: Character device structure
- * @class: Device class for sysfs
- * @devt: Device number (Major/Minor)
- * @lock: Mutex to protect rx_buf access between SPI and read()
- * @tx_buf: DMA-safe buffer for transmission
- * @rx_buf: DMA-safe buffer for reception
- * @last_read_len: Length of valid data in rx_buf
- * @debugfs_dir: Root directory for debugfs
- * @log_fifo: Circular buffer for SPI logs
- * @log_lock: Spinlock for log_fifo
- * @wq: Wait queue for blocking reads
- * @data_ready: Flag indicating data availability
- * @state: Current state of the driver engine
- * @firmware_loaded: Flag indicating if firmware has been loaded
+ * The GXFP51A0 profile is based on hardware-verified bring-up:
+ *   - SPI mode 0 with SPI_CS_HIGH, initially qualified at 1 MHz;
+ *   - ACPI _CRS GpioInt at index 0 and reset GpioIo at index 1;
+ *   - GPIO reset is active high: assert HIGH for 10 ms, release LOW,
+ *     then allow 100 ms for the MCU to boot.
+ * Other ACPI IDs remain profile-only until their electrical and protocol
+ * differences have their own verified profiles.
  */
+static const struct opengoodix_profile profile_gxfp51a0 = {
+	.name = "GXFP51A0 / GF3658 ST411",
+	.acpi_id = "GXFP51A0",
+	.profile_id = 0x5100,
+	.transport_enabled = true,
+	.configure_spi = true,
+	.cs_high = true,
+	.max_speed_hz = 1000000,
+	.reset_crs_index = 1,
+	.reset_active_high = true,
+	.reset_assert_ms = 10,
+	.reset_settle_ms = 100,
+};
+
+/* Passive profiles are deliberately opt-in until their electrical and
+ * protocol characteristics have been verified on the target hardware. */
+static const struct opengoodix_profile profile_gxfp5187 = {
+	.name = "GXFP5187 (unqualified)",
+	.acpi_id = "GXFP5187",
+	.profile_id = 0x5187,
+	.transport_enabled = false,
+	.configure_spi = false,
+	.cs_high = false,
+	.max_speed_hz = 0,
+	.reset_crs_index = -1,
+};
+
+static const struct opengoodix_profile profile_gxfp3287 = {
+	.name = "GXFP3287 (unqualified)",
+	.acpi_id = "GXFP3287",
+	.profile_id = 0x3287,
+	.transport_enabled = false,
+	.configure_spi = false,
+	.cs_high = false,
+	.max_speed_hz = 0,
+	.reset_crs_index = -1,
+};
+
+struct opengoodix_frame {
+	struct list_head node;
+	size_t len;
+	size_t offset;
+	u8 bytes[];
+};
+
 struct opengoodix_data {
+	struct kref refcount;
 	struct spi_device *spi;
 	struct device *dev;
+	const struct opengoodix_profile *profile;
+	struct gpio_desc *reset_gpio;
 
-	/* Character device support */
 	struct cdev cdev;
-	struct class *class;
+	struct device *char_device;
+	char instance_name[64];
 	dev_t devt;
+	bool chrdev_region_allocated;
+	bool cdev_added;
 
-	/* Concurrency control */
-	struct mutex lock;
+	/* io_lock serializes all physical SPI transactions. */
+	struct mutex io_lock;
+	/* read_lock protects the bounded response-frame queue and user read offsets. */
+	struct mutex read_lock;
+	wait_queue_head_t read_wq;
+	struct list_head rx_frames;
+	atomic_t queued_frames;
+	atomic_t irq_backpressure;
+	bool irq_requested;
+	bool dead;
 
-	/* Debugfs & Logging */
 	struct dentry *debugfs_dir;
 	struct kfifo log_fifo;
 	spinlock_t log_lock;
+	bool log_fifo_allocated;
 
-	/* Interrupt Handling */
-	wait_queue_head_t wq;
-	bool data_ready;
-
-	/* Data buffers (DMA safe) */
 	u8 *tx_buf;
 	u8 *rx_buf;
-
 	enum opengoodix_state state;
-	bool firmware_loaded;
-	size_t last_read_len;
 };
 
-/* Forward declarations */
-static int opengoodix_reset_device(struct opengoodix_data *data);
-static int opengoodix_check_chip_state(struct opengoodix_data *data);
+static void opengoodix_data_release(struct kref *ref)
+{
+	struct opengoodix_data *data =
+		container_of(ref, struct opengoodix_data, refcount);
 
-/*
- * -------------------------------------------------------------------------
- * Debugfs & Logging
- * -------------------------------------------------------------------------
- */
+	struct opengoodix_frame *frame, *next;
 
-static void opengoodix_log_packet(struct opengoodix_data *data, const char *tag,
-				  u8 *buf, size_t len)
+	list_for_each_entry_safe(frame, next, &data->rx_frames, node) {
+		list_del(&frame->node);
+		kfree(frame);
+	}
+	if (data->log_fifo_allocated)
+		kfifo_free(&data->log_fifo);
+	kfree(data->tx_buf);
+	kfree(data->rx_buf);
+	put_device(data->dev);
+	kfree(data);
+}
+
+static void opengoodix_log_packet(struct opengoodix_data *data,
+				  const char *tag,
+				  const u8 *buf, size_t len)
 {
 	char msg[128];
 	int msg_len;
 
-	if (!debug_enabled)
+	if (!debug_enabled || !data->log_fifo_allocated)
 		return;
 
-	/* Log tag and up to 32 bytes of hex data */
-	msg_len = snprintf(msg, sizeof(msg), "%s: %*ph\n", tag, (int)min(len, 32UL), buf);
+	msg_len = scnprintf(msg, sizeof(msg), "%s: %*ph\n", tag,
+			    (int)min_t(size_t, len, 32), buf);
+	if (msg_len > 0)
+		kfifo_in_spinlocked(&data->log_fifo, msg, msg_len,
+				    &data->log_lock);
+}
 
-	kfifo_in_spinlocked(&data->log_fifo, msg, msg_len, &data->log_lock);
+static int opengoodix_debugfs_open(struct inode *inode, struct file *file)
+{
+	struct opengoodix_data *data = inode->i_private;
+
+	if (!kref_get_unless_zero(&data->refcount))
+		return -ENODEV;
+	file->private_data = data;
+	return 0;
+}
+
+static int opengoodix_debugfs_release(struct inode *inode, struct file *file)
+{
+	struct opengoodix_data *data = file->private_data;
+
+	kref_put(&data->refcount, opengoodix_data_release);
+	return 0;
 }
 
 static ssize_t opengoodix_debugfs_read(struct file *file, char __user *user_buf,
 				       size_t count, loff_t *ppos)
 {
 	struct opengoodix_data *data = file->private_data;
-	int ret;
 	char *bounce_buf;
+	unsigned int copied;
 
-	if (kfifo_is_empty(&data->log_fifo))
+	if (count == 0)
 		return 0;
+	if (READ_ONCE(data->dead))
+		return -ENODEV;
 
-	/* Use a bounce buffer to avoid locking issues with copy_to_user */
-	count = min(count, 4096UL);
+	count = min_t(size_t, count, LOG_FIFO_SIZE);
 	bounce_buf = kmalloc(count, GFP_KERNEL);
 	if (!bounce_buf)
 		return -ENOMEM;
 
-	ret = kfifo_out_spinlocked(&data->log_fifo, bounce_buf, count, &data->log_lock);
-	if (ret > 0) {
-		if (copy_to_user(user_buf, bounce_buf, ret))
-			ret = -EFAULT;
+	copied = kfifo_out_spinlocked(&data->log_fifo, bounce_buf, count,
+				      &data->log_lock);
+	if (copied && copy_to_user(user_buf, bounce_buf, copied)) {
+		kfree(bounce_buf);
+		return -EFAULT;
 	}
 
 	kfree(bounce_buf);
-	return ret;
+	return copied;
 }
 
 static const struct file_operations opengoodix_debugfs_fops = {
 	.owner = THIS_MODULE,
-	.open = simple_open,
+	.open = opengoodix_debugfs_open,
+	.release = opengoodix_debugfs_release,
 	.read = opengoodix_debugfs_read,
 	.llseek = noop_llseek,
 };
 
-/*
- * -------------------------------------------------------------------------
- * SPI Protocol Layer
- * -------------------------------------------------------------------------
- */
-
-/**
- * opengoodix_spi_xfer - Perform a synchronous SPI transfer
- * @data: Driver context
- * @len: Length of data to transmit/receive
- *
- * Wraps spi_sync for this specific device.
- */
-static int opengoodix_spi_xfer(struct opengoodix_data *data, size_t len)
+static u8 opengoodix_checksum(const u8 *buf, size_t len)
 {
-	struct spi_message m;
-	struct spi_transfer t = {
-		.tx_buf = data->tx_buf,
-		.rx_buf = data->rx_buf,
-		.len = len,
-		.cs_change = 0,
-		.bits_per_word = 8,
-	};
-	int ret;
+	u8 sum = 0;
+	size_t i;
 
-	if (len > SPI_BUF_SIZE)
+	for (i = 0; i < len; i++)
+		sum += buf[i];
+	return (u8)(GOODIX_CHECKSUM_SEED - sum);
+}
+
+/* Commands with the no-ACK low bit set use checksum-plus-one. */
+static u8 opengoodix_command_checksum(const u8 *buf, size_t len)
+{
+	u8 checksum = opengoodix_checksum(buf, len);
+
+	if (len && (buf[0] & 0x01))
+		checksum++;
+	return checksum;
+}
+
+static int opengoodix_validate_command(const u8 *buf, size_t len)
+{
+	u16 inner_len;
+
+	if (!buf || len < 4 || len > SPI_MAX_COMMAND_SIZE)
 		return -EINVAL;
 
-	spi_message_init(&m);
-	spi_message_add_tail(&t, &m);
+	/* Keep firmware-update and production/provisioning groups out of the
+	 * generic transport ABI. Those operations can alter firmware or keys. */
+	if ((buf[0] >> 4) == 0x0e || (buf[0] >> 4) == 0x0f)
+		return -EPERM;
 
-	opengoodix_log_packet(data, "TX", data->tx_buf, len);
+	inner_len = get_unaligned_le16(buf + 1);
+	if ((size_t)inner_len + 3 != len)
+		return -EMSGSIZE;
 
-	ret = spi_sync(data->spi, &m);
-	if (ret) {
-		dev_err(data->dev, "SPI transfer failed: %d\n", ret);
-		return ret;
-	}
+	if (buf[len - 1] == GOODIX_NULL_CHECKSUM)
+		return 0;
 
-	opengoodix_log_packet(data, "RX", data->rx_buf, len);
+	if (buf[len - 1] != opengoodix_command_checksum(buf, len - 1))
+		return -EBADMSG;
 
 	return 0;
 }
 
-/*
- * -------------------------------------------------------------------------
- * Character Device Interface
- * -------------------------------------------------------------------------
- */
+static int opengoodix_spi_read_exact(struct opengoodix_data *data,
+				     u8 *dst, size_t len)
+{
+	size_t offset = 0;
+	size_t controller_limit = spi_max_transfer_size(data->spi);
+
+	if (!controller_limit)
+		return -EIO;
+
+	while (offset < len) {
+		struct spi_transfer transfer = { 0 };
+		size_t chunk = min_t(size_t, len - offset,
+				     min_t(size_t, controller_limit,
+					   SPI_READ_CHUNK_SIZE));
+		int ret;
+
+		transfer.rx_buf = dst + offset;
+		transfer.len = chunk;
+		transfer.bits_per_word = 8;
+		ret = spi_sync_transfer(data->spi, &transfer, 1);
+		if (ret)
+			return ret;
+		offset += chunk;
+	}
+
+	return 0;
+}
+
+static int opengoodix_spi_write_command(struct opengoodix_data *data,
+					const u8 *command, size_t len)
+{
+	u8 header[4];
+	int ret;
+
+	if (len > U16_MAX)
+		return -EMSGSIZE;
+
+	header[0] = GOODIX_OUTER_WRITE;
+	header[1] = len & 0xff;
+	header[2] = (len >> 8) & 0xff;
+	header[3] = (u8)(header[0] + header[1] + header[2]);
+
+	/*
+	 * GXFP51A0's Windows transport writes the four-byte outer header and
+	 * inner command as separate SPI messages, with an approximately 2 ms
+	 * gap (and therefore separate chip-select assertions).
+	 */
+	opengoodix_log_packet(data, "TX-HDR", header, sizeof(header));
+	ret = spi_write(data->spi, header, sizeof(header));
+	if (ret)
+		return ret;
+
+	usleep_range(2000, 2500);
+	opengoodix_log_packet(data, "TX-BODY", command, len);
+	ret = spi_write(data->spi, command, len);
+	return ret;
+}
+
+static int opengoodix_spi_read_frame(struct opengoodix_data *data)
+{
+	u8 header[4];
+	u8 type;
+	u16 body_len;
+	u8 *body;
+	int ret;
+
+	ret = opengoodix_spi_read_exact(data, header, sizeof(header));
+	if (ret)
+		return ret;
+
+	if (header[0] == 0xff && header[1] == 0xff &&
+	    header[2] == 0xff && header[3] == 0xff)
+		return -ENODATA;
+	if (header[0] == 0x00 && header[1] == 0x00 &&
+	    header[2] == 0x00 && header[3] == 0x00)
+		return -ENODATA;
+
+	type = header[0] & 0xf0;
+	if (type != GOODIX_OUTER_WRITE && type != GOODIX_OUTER_READ)
+		return -EPROTO;
+	if ((u8)(header[0] + header[1] + header[2]) != header[3])
+		return -EBADMSG;
+
+	body_len = get_unaligned_le16(header + 1);
+	if (!body_len || body_len > SPI_MAX_FRAME_SIZE - sizeof(header))
+		return -EMSGSIZE;
+
+	body = data->rx_buf + sizeof(header);
+	ret = opengoodix_spi_read_exact(data, body, body_len);
+	if (ret)
+		return ret;
+
+	/* Plain Goodix messages have an inner command envelope. TLS frames do not. */
+	if (type == GOODIX_OUTER_WRITE) {
+		u16 inner_len;
+
+		if (body_len < 4)
+			return -EBADMSG;
+		inner_len = get_unaligned_le16(body + 1);
+		if ((size_t)inner_len + 3 != body_len)
+			return -EBADMSG;
+		if (body[body_len - 1] != GOODIX_NULL_CHECKSUM &&
+		    body[body_len - 1] !=
+		    opengoodix_command_checksum(body, body_len - 1))
+			return -EBADMSG;
+	}
+
+	memcpy(data->rx_buf, header, sizeof(header));
+	/*
+	 * GXFP51A0 OTP replies contain the device's factory serial in cleartext.
+	 * Never place the OTP response bytes in debugfs, even with debug_enabled.
+	 */
+	if (type == GOODIX_OUTER_WRITE && body[0] == 0xA6)
+		dev_dbg(data->dev, "RX-FRAME: redacted OTP response (%u bytes)\n",
+			body_len);
+	else
+		opengoodix_log_packet(data, "RX-FRAME", data->rx_buf,
+				      min_t(size_t, sizeof(header) + body_len, 64));
+	return 0;
+}
+
+static int opengoodix_reset_device(struct opengoodix_data *data)
+{
+	if (!data->reset_gpio)
+		return -EOPNOTSUPP;
+
+	/*
+	 * The ACPI mapping translates the profile's physical polarity into
+	 * GPIO descriptor logical values. Logical 1 asserts reset for both
+	 * active-high and active-low boards.
+	 */
+	gpiod_set_value_cansleep(data->reset_gpio, 1);
+	msleep(data->profile->reset_assert_ms);
+	gpiod_set_value_cansleep(data->reset_gpio, 0);
+	msleep(data->profile->reset_settle_ms);
+
+	return 0;
+}
+
+static bool opengoodix_irq_line_asserted(struct opengoodix_data *data)
+{
+	bool asserted = false;
+
+	/* Some GPIO irqchips expose the physical level; others only expose edges. */
+	if (irq_get_irqchip_state(data->spi->irq, IRQCHIP_STATE_LINE_LEVEL,
+				  &asserted))
+		return false;
+	return asserted;
+}
+
+static void opengoodix_pause_irq(struct opengoodix_data *data, int irq,
+				 const char *reason)
+{
+	if (atomic_cmpxchg(&data->irq_backpressure, 0, 1) == 0) {
+		dev_warn_ratelimited(data->dev,
+				     "Pausing sensor IRQ after %s; use the reset ioctl to recover\n",
+				     reason);
+		disable_irq_nosync(irq);
+	}
+}
+
+static irqreturn_t opengoodix_irq_thread(int irq, void *dev_id)
+{
+	struct opengoodix_data *data = dev_id;
+	unsigned int drained;
+	int ret = 0;
+
+	if (READ_ONCE(data->dead))
+		return IRQ_HANDLED;
+
+	/* The lock order is always read_lock -> io_lock. */
+	mutex_lock(&data->read_lock);
+	if (READ_ONCE(data->dead))
+		goto out_read;
+	if (atomic_read(&data->queued_frames) >= RX_QUEUE_DEPTH) {
+		if (atomic_cmpxchg(&data->irq_backpressure, 0, 1) == 0)
+			disable_irq_nosync(irq);
+		goto out_read;
+	}
+
+	mutex_lock(&data->io_lock);
+	for (drained = 0; drained < RX_DRAIN_MAX_FRAMES; drained++) {
+		struct opengoodix_frame *frame;
+		size_t frame_len;
+
+		if (READ_ONCE(data->dead))
+			break;
+		ret = opengoodix_spi_read_frame(data);
+		if (ret) {
+			WRITE_ONCE(data->state, STATE_ERROR);
+			if (ret != -ENODATA)
+				dev_dbg(data->dev, "IRQ frame read failed: %d\n", ret);
+			opengoodix_pause_irq(data, irq, "empty, invalid or failed SPI frame");
+			break;
+		}
+
+		frame_len = 4 + get_unaligned_le16(data->rx_buf + 1);
+		frame = kmalloc(struct_size(frame, bytes, frame_len), GFP_KERNEL);
+		if (!frame) {
+			dev_err_ratelimited(data->dev,
+					    "RX frame queue allocation failed\n");
+			WRITE_ONCE(data->state, STATE_ERROR);
+			opengoodix_pause_irq(data, irq, "RX queue allocation failure");
+			break;
+		}
+		INIT_LIST_HEAD(&frame->node);
+		frame->len = frame_len;
+		frame->offset = 0;
+		memcpy(frame->bytes, data->rx_buf, frame_len);
+		list_add_tail(&frame->node, &data->rx_frames);
+		atomic_inc(&data->queued_frames);
+		wake_up_interruptible(&data->read_wq);
+
+		if (atomic_read(&data->queued_frames) >= RX_QUEUE_DEPTH) {
+			if (atomic_cmpxchg(&data->irq_backpressure, 0, 1) == 0)
+				disable_irq_nosync(irq);
+			break;
+		}
+
+		/* Drain ACK + response packets in one asserted-level window. */
+		if (!opengoodix_irq_line_asserted(data))
+			break;
+	}
+	mutex_unlock(&data->io_lock);
+
+out_read:
+	mutex_unlock(&data->read_lock);
+	wake_up_interruptible(&data->read_wq);
+	return IRQ_HANDLED;
+}
 
 static int opengoodix_open(struct inode *inode, struct file *file)
 {
-	struct opengoodix_data *data;
+	struct opengoodix_data *data =
+		container_of(inode->i_cdev, struct opengoodix_data, cdev);
 
-	/* Retrieve our private data from the cdev container */
-	data = container_of(inode->i_cdev, struct opengoodix_data, cdev);
+	if (!kref_get_unless_zero(&data->refcount))
+		return -ENODEV;
+	if (READ_ONCE(data->dead)) {
+		kref_put(&data->refcount, opengoodix_data_release);
+		return -ENODEV;
+	}
+
 	file->private_data = data;
+	{
+		int ret = nonseekable_open(inode, file);
 
-	return nonseekable_open(inode, file);
+		if (ret) {
+			kref_put(&data->refcount, opengoodix_data_release);
+			return ret;
+		}
+	}
+	return 0;
 }
 
 static int opengoodix_release(struct inode *inode, struct file *file)
 {
-	/* Nothing special to clean up yet */
+	struct opengoodix_data *data = file->private_data;
+
+	kref_put(&data->refcount, opengoodix_data_release);
 	return 0;
 }
 
-static ssize_t opengoodix_read(struct file *file, char __user *buf,
+static ssize_t opengoodix_read(struct file *file, char __user *user_buf,
 			       size_t count, loff_t *ppos)
 {
 	struct opengoodix_data *data = file->private_data;
-	ssize_t ret;
+	struct opengoodix_frame *frame;
+	size_t available;
+	size_t copied;
+	bool resume_irq = false;
+	int ret;
 
-	if (data->state != STATE_READY) {
-		dev_warn_ratelimited(data->dev,
-				     "Read attempted but device not ready (state=%d)\n",
-				     data->state);
-		return -EBUSY;
-	}
-
-	if (file->f_flags & O_NONBLOCK) {
-		if (!data->data_ready)
-			return -EAGAIN;
-	} else {
-		if (wait_event_interruptible(data->wq, data->data_ready))
-			return -ERESTARTSYS;
-	}
-
-	if (mutex_lock_interruptible(&data->lock))
-		return -ERESTARTSYS;
-
-	/* Fetch new data from sensor via SPI */
-	if (count > SPI_BUF_SIZE)
-		count = SPI_BUF_SIZE;
-
-	/* Send dummy 0x00 bytes to read response */
-	memset(data->tx_buf, 0, count);
-
-	if (opengoodix_spi_xfer(data, count) == 0)
-		data->last_read_len = count;
-
-	/* Reset file position to treat this as a continuous stream */
-	*ppos = 0;
-
-	if (*ppos >= data->last_read_len) {
-		mutex_unlock(&data->lock);
+	if (!count)
 		return 0;
-	}
+	if (!data->profile->transport_enabled)
+		return -EOPNOTSUPP;
 
-	if (copy_to_user(buf, data->rx_buf, count)) {
-		ret = -EFAULT;
-	} else {
-		*ppos += count;
-		ret = count;
-	}
+	for (;;) {
+		if (mutex_lock_interruptible(&data->read_lock))
+			return -ERESTARTSYS;
+		if (READ_ONCE(data->dead)) {
+			mutex_unlock(&data->read_lock);
+			return -ENODEV;
+		}
 
-	data->data_ready = false;
-	mutex_unlock(&data->lock);
-	return ret;
+		if (!list_empty(&data->rx_frames)) {
+			frame = list_first_entry(&data->rx_frames,
+						  struct opengoodix_frame, node);
+			available = frame->len - frame->offset;
+			copied = min(count, available);
+			if (copy_to_user(user_buf, frame->bytes + frame->offset,
+					 copied)) {
+				mutex_unlock(&data->read_lock);
+				return -EFAULT;
+			}
+			frame->offset += copied;
+			if (frame->offset == frame->len) {
+				list_del(&frame->node);
+				kfree(frame);
+				atomic_dec(&data->queued_frames);
+				if (atomic_read(&data->irq_backpressure) &&
+				    atomic_read(&data->queued_frames) <= RX_QUEUE_RESUME_DEPTH) {
+					atomic_set(&data->irq_backpressure, 0);
+					resume_irq = true;
+				}
+			}
+			mutex_unlock(&data->read_lock);
+			if (resume_irq && !READ_ONCE(data->dead))
+				enable_irq(data->spi->irq);
+			return copied;
+		}
+		if (READ_ONCE(data->state) == STATE_ERROR) {
+			mutex_unlock(&data->read_lock);
+			return -EIO;
+		}
+		mutex_unlock(&data->read_lock);
+
+		if (file->f_flags & O_NONBLOCK)
+			return -EAGAIN;
+		ret = wait_event_interruptible(data->read_wq,
+				atomic_read(&data->queued_frames) > 0 ||
+				READ_ONCE(data->state) == STATE_ERROR ||
+				READ_ONCE(data->dead));
+		if (ret)
+			return ret;
+	}
 }
 
-static ssize_t opengoodix_write(struct file *file, const char __user *buf,
+static ssize_t opengoodix_write(struct file *file, const char __user *user_buf,
 				size_t count, loff_t *ppos)
 {
 	struct opengoodix_data *data = file->private_data;
 	int ret;
 
-	if (count > SPI_BUF_SIZE)
-		return -EINVAL;
-
-	if (mutex_lock_interruptible(&data->lock))
+	if (!data->profile->transport_enabled)
+		return -EOPNOTSUPP;
+	if (count > SPI_MAX_COMMAND_SIZE)
+		return -EMSGSIZE;
+	if (!count)
+		return 0;
+	if (mutex_lock_interruptible(&data->io_lock))
 		return -ERESTARTSYS;
 
-	if (copy_from_user(data->tx_buf, buf, count)) {
+	if (READ_ONCE(data->dead)) {
+		ret = -ENODEV;
+		goto out_unlock;
+	}
+	if (copy_from_user(data->tx_buf, user_buf, count)) {
 		ret = -EFAULT;
-		goto out;
+		goto out_unlock;
 	}
 
-	/* Perform the transfer - response will be in rx_buf and logged to debugfs */
-	ret = opengoodix_spi_xfer(data, count);
-	if (ret == 0) {
-		data->last_read_len = count;
+	ret = opengoodix_validate_command(data->tx_buf, count);
+	if (ret)
+		goto out_unlock;
+
+	ret = opengoodix_spi_write_command(data, data->tx_buf, count);
+	if (ret) {
+		/* A partial header/body write can desynchronize the command stream. */
+		WRITE_ONCE(data->state, STATE_ERROR);
+		opengoodix_pause_irq(data, data->spi->irq, "partial or failed command write");
+	} else {
 		ret = count;
 	}
 
-out:
-	mutex_unlock(&data->lock);
+out_unlock:
+	mutex_unlock(&data->io_lock);
 	return ret;
 }
 
@@ -313,34 +683,74 @@ static __poll_t opengoodix_poll(struct file *file, poll_table *wait)
 	struct opengoodix_data *data = file->private_data;
 	__poll_t mask = 0;
 
-	poll_wait(file, &data->wq, wait);
-
-	if (data->data_ready)
+	poll_wait(file, &data->read_wq, wait);
+	if (READ_ONCE(data->dead))
+		return EPOLLHUP | EPOLLERR;
+	if (atomic_read(&data->queued_frames) > 0)
 		mask |= EPOLLIN | EPOLLRDNORM;
-
+	if (READ_ONCE(data->state) == STATE_ERROR)
+		mask |= EPOLLERR;
 	return mask;
 }
 
-static long opengoodix_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+static long opengoodix_ioctl(struct file *file, unsigned int cmd,
+			     unsigned long arg)
 {
 	struct opengoodix_data *data = file->private_data;
-	int __user *argp = (int __user *)arg;
+	int state;
+	int ret = 0;
+
+	if (READ_ONCE(data->dead))
+		return -ENODEV;
 
 	switch (cmd) {
 	case GOODIX_IOC_GET_STATE:
-		if (put_user(data->state, argp))
+		state = READ_ONCE(data->state);
+		if (put_user(state, (int __user *)arg))
 			return -EFAULT;
 		break;
 	case GOODIX_IOC_RESET:
-		mutex_lock(&data->lock);
-		opengoodix_reset_device(data);
-		opengoodix_check_chip_state(data);
-		mutex_unlock(&data->lock);
+		if (!data->profile->transport_enabled)
+			return -EOPNOTSUPP;
+		if (mutex_lock_interruptible(&data->read_lock))
+			return -ERESTARTSYS;
+		if (mutex_lock_interruptible(&data->io_lock)) {
+			mutex_unlock(&data->read_lock);
+			return -ERESTARTSYS;
+		}
+		if (READ_ONCE(data->dead)) {
+			ret = -ENODEV;
+		} else {
+			struct opengoodix_frame *frame, *next;
+
+			list_for_each_entry_safe(frame, next, &data->rx_frames, node) {
+				list_del(&frame->node);
+				kfree(frame);
+			}
+			atomic_set(&data->queued_frames, 0);
+			ret = opengoodix_reset_device(data);
+		}
+		mutex_unlock(&data->io_lock);
+		mutex_unlock(&data->read_lock);
+		if (atomic_xchg(&data->irq_backpressure, 0) &&
+		    !READ_ONCE(data->dead))
+			enable_irq(data->spi->irq);
+		if (ret)
+			WRITE_ONCE(data->state, STATE_ERROR);
+		else
+			WRITE_ONCE(data->state, STATE_TRANSPORT_READY);
+		wake_up_interruptible(&data->read_wq);
 		break;
 	default:
 		return -ENOTTY;
 	}
-	return 0;
+	return ret;
+}
+
+static long opengoodix_compat_ioctl(struct file *file, unsigned int cmd,
+				     unsigned long arg)
+{
+	return opengoodix_ioctl(file, cmd, (unsigned long)compat_ptr(arg));
 }
 
 static const struct file_operations opengoodix_fops = {
@@ -350,285 +760,294 @@ static const struct file_operations opengoodix_fops = {
 	.read = opengoodix_read,
 	.write = opengoodix_write,
 	.unlocked_ioctl = opengoodix_ioctl,
-	.compat_ioctl = opengoodix_ioctl,
+	.compat_ioctl = opengoodix_compat_ioctl,
 	.poll = opengoodix_poll,
+	.llseek = noop_llseek,
 };
 
-/*
- * -------------------------------------------------------------------------
- * SPI Driver Lifecycle
- * -------------------------------------------------------------------------
- */
-
-static int opengoodix_reset_device(struct opengoodix_data *data)
+static int opengoodix_configure_profile(struct spi_device *spi,
+					const struct opengoodix_profile *profile)
 {
 	int ret;
 
-	dev_info(data->dev, "Resetting device...\n");
-	memset(data->tx_buf, GOODIX_CMD_RESET, 4);
-	ret = opengoodix_spi_xfer(data, 4);
+	if (!profile->configure_spi)
+		return 0;
+
+	spi->bits_per_word = 8;
+	spi->mode = SPI_MODE_0;
+	if (profile->cs_high)
+		spi->mode |= SPI_CS_HIGH;
+	spi->max_speed_hz = profile->max_speed_hz;
+
+	ret = spi_setup(spi);
 	if (ret)
-		return ret;
-
-	/* Give the chip time to reset */
-	msleep(20);
-	return 0;
+		dev_err(&spi->dev, "SPI configuration rejected (mode=0x%x, speed=%u): %d\n",
+			spi->mode, spi->max_speed_hz, ret);
+	return ret;
 }
 
-static int opengoodix_load_firmware(struct opengoodix_data *data)
+static int opengoodix_setup_reset_gpio(struct opengoodix_data *data)
 {
-    const struct firmware *fw;
-    size_t offset, chunk_size = 128;
-    u8 *tx = data->tx_buf;
-    u8 *rx = data->rx_buf;
-    int ret, retries = 3;
-    int verify_attempts;
-
-    dev_info(data->dev, "Requesting firmware goodix_fp.bin\n");
-    ret = request_firmware(&fw, "goodix_fp.bin", data->dev);
-    if (ret) {
-        dev_err(data->dev, "Firmware request failed: %d\n", ret);
-        return ret;
-    }
-
-    dev_info(data->dev, "Uploading firmware (%zu bytes)...\n", fw->size);
-
-    for (offset = 0; offset < fw->size; offset += chunk_size) {
-        size_t payload_len = min(chunk_size, fw->size - offset);
-
-        /* Firmware download protocol:
-         * Command: 0xF1 (Write Flash)
-         * Bytes 1-2: Flash address (big-endian)
-         * Byte 3: Reserved/Padding
-         * Bytes 4+: Payload data
-         */
-        memset(tx, 0, SPI_BUF_SIZE);
-        tx[0] = 0xF1;                    /* Write Flash Command */
-        tx[1] = (offset >> 8) & 0xFF;    /* Address High */
-        tx[2] = offset & 0xFF;           /* Address Low */
-        tx[3] = 0x00;                    /* Reserved */
-        memcpy(&tx[4], fw->data + offset, payload_len);
-
-        ret = opengoodix_spi_xfer(data, 4 + payload_len);
-        if (ret) {
-            dev_err(data->dev, "Upload failed at offset 0x%zx\n", offset);
-            if (--retries == 0) break;
-            msleep(50);
-            continue;
-        }
-
-        if ((offset % (chunk_size * 8)) == 0)
-            dev_info(data->dev, "Uploaded %zu/%zu bytes\n", offset + payload_len, fw->size);
-    }
-
-    release_firmware(fw);
-    
-    if (ret) {
-        dev_err(data->dev, "Firmware upload failed\n");
-        return ret;
-    }
-
-    /* Finalize firmware upload and trigger checksum verification
-     * Command: 0xA0 (Finalize/Boot)
-     */
-    dev_info(data->dev, "Finalizing firmware upload...\n");
-    memset(tx, 0, SPI_BUF_SIZE);
-    tx[0] = 0xA0;  /* Finalize command */
-    
-    ret = opengoodix_spi_xfer(data, 4);
-    if (ret) {
-        dev_err(data->dev, "Finalize command failed\n");
-        return ret;
-    }
-
-    /* Poll status register until firmware is verified and ready
-     * Status Command: 0x80
-     * Expected response: 0x01 (Ready)
-     */
-    dev_info(data->dev, "Verifying firmware checksum...\n");
-    for (verify_attempts = 0; verify_attempts < 50; verify_attempts++) {
-        memset(tx, 0, SPI_BUF_SIZE);
-        tx[0] = 0x80;  /* Status Read Command */
-        
-        ret = opengoodix_spi_xfer(data, 4);
-        if (ret)
-            continue;
-
-        /* Check if device reports ready state */
-        if (rx[1] == 0x01 || rx[0] != 0x00) {
-            dev_info(data->dev, "Firmware verified after %d attempts\n", 
-                     verify_attempts + 1);
-            break;
-        }
-        
-        msleep(20);
-    }
-
-    if (verify_attempts >= 50) {
-        dev_warn(data->dev, "Firmware verification timeout, assuming success\n");
-    }
-
-    dev_info(data->dev, "Firmware upload completed successfully\n");
-    data->firmware_loaded = true;
-    data->state = STATE_READY;
-    return 0;
-}
-
-static int opengoodix_check_chip_state(struct opengoodix_data *data)
-{
+	struct acpi_gpio_params reset_params = {
+		.crs_entry_index = data->profile->reset_crs_index,
+		.line_index = 0,
+		.active_low = !data->profile->reset_active_high,
+	};
+	struct acpi_gpio_mapping reset_mapping[] = {
+		{ "reset-gpios", &reset_params, 1 },
+		{ }
+	};
 	int ret;
 
-	/* Send CHIP_ID command */
-	memset(data->tx_buf, GOODIX_CMD_CHIP_ID, 4);
-	ret = opengoodix_spi_xfer(data, 4);
-	if (ret)
-		return ret;
+	if (data->profile->reset_crs_index < 0)
+		return 0;
 
-	/*
-	 * Heuristic: If the response is all 0s or all Fs, it's in bootloader mode.
-	 * A real response would be something like 00 F0 10 00.
-	 */
-	if ((data->rx_buf[0] == 0x00 && data->rx_buf[1] == 0x00) ||
-	    (data->rx_buf[0] == 0xFF && data->rx_buf[1] == 0xFF)) {
-		dev_info(data->dev, "Device appears to be in bootloader mode.\n");
-		data->state = STATE_BOOTLOADER;
-	} else {
-		dev_info(data->dev, "Device appears to be initialized. Chip ID: %*ph\n", 4, data->rx_buf);
-		data->state = STATE_READY;
-		data->firmware_loaded = true; /* Assume loaded if not in bootloader */
+	ret = devm_acpi_dev_add_driver_gpios(data->dev, reset_mapping);
+	if (ret) {
+		dev_err(data->dev, "Failed to map ACPI reset GPIO _CRS index %d: %d\n",
+			data->profile->reset_crs_index, ret);
+		return ret;
 	}
+
+	/* Logical output HIGH asserts reset; ACPI mapping applies the profile polarity. */
+	data->reset_gpio = devm_gpiod_get(data->dev, "reset", GPIOD_OUT_HIGH);
+	if (IS_ERR(data->reset_gpio)) {
+		ret = PTR_ERR(data->reset_gpio);
+		data->reset_gpio = NULL;
+		dev_err(data->dev, "Failed to acquire ACPI reset GPIO: %d\n", ret);
+		return ret;
+	}
+
 	return 0;
 }
 
-/*
- * -------------------------------------------------------------------------
- */
-
-static irqreturn_t opengoodix_irq_handler(int irq, void *dev_id)
+static ssize_t driver_serial_show(struct device *dev,
+			     struct device_attribute *attr, char *buf)
 {
-	struct opengoodix_data *data = dev_id;
+	(void)dev;
+	(void)attr;
+	return sysfs_emit(buf, "%s\n", DRIVER_SERIAL_NUMBER);
+}
 
-	dev_info(data->dev, "ISR: Interrupt received\n");
-	data->data_ready = true;
-	wake_up_interruptible(&data->wq);
-	return IRQ_HANDLED;
+static ssize_t driver_version_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	(void)dev;
+	(void)attr;
+	return sysfs_emit(buf, "%s\n", DRIVER_VERSION);
+}
+
+static ssize_t build_id_show(struct device *dev,
+			 struct device_attribute *attr, char *buf)
+{
+	(void)dev;
+	(void)attr;
+	return sysfs_emit(buf, "%s\n", OPENGOODIX_BUILD_ID);
+}
+
+static ssize_t profile_name_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	struct opengoodix_data *data = dev_get_drvdata(dev);
+
+	(void)attr;
+	if (!data)
+		return -ENODEV;
+	return sysfs_emit(buf, "%s\n", data->profile->name);
+}
+
+static ssize_t profile_id_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct opengoodix_data *data = dev_get_drvdata(dev);
+
+	(void)attr;
+	if (!data)
+		return -ENODEV;
+	return sysfs_emit(buf, "0x%04x\n", data->profile->profile_id);
+}
+
+static DEVICE_ATTR_RO(driver_serial);
+static DEVICE_ATTR_RO(driver_version);
+static DEVICE_ATTR_RO(build_id);
+static DEVICE_ATTR_RO(profile_name);
+static DEVICE_ATTR_RO(profile_id);
+
+static struct attribute *opengoodix_device_attrs[] = {
+	&dev_attr_driver_serial.attr,
+	&dev_attr_driver_version.attr,
+	&dev_attr_build_id.attr,
+	&dev_attr_profile_name.attr,
+	&dev_attr_profile_id.attr,
+	NULL,
+};
+
+static const struct attribute_group opengoodix_device_attr_group = {
+	.attrs = opengoodix_device_attrs,
+};
+
+static const struct attribute_group *opengoodix_device_groups[] = {
+	&opengoodix_device_attr_group,
+	NULL,
+};
+
+static int opengoodix_register_chardev(struct opengoodix_data *data)
+{
+	int ret;
+
+	if (!opengoodix_class)
+		return -ENODEV;
+
+	ret = alloc_chrdev_region(&data->devt, 0, 1, data->instance_name);
+	if (ret)
+		return ret;
+	data->chrdev_region_allocated = true;
+
+	cdev_init(&data->cdev, &opengoodix_fops);
+	data->cdev.owner = THIS_MODULE;
+	ret = cdev_add(&data->cdev, data->devt, 1);
+	if (ret)
+		return ret;
+	data->cdev_added = true;
+
+data->char_device = device_create_with_groups(opengoodix_class, data->dev,
+						      data->devt, data,
+						      opengoodix_device_groups,
+						      "%s", data->instance_name);
+	if (IS_ERR(data->char_device)) {
+		ret = PTR_ERR(data->char_device);
+		data->char_device = NULL;
+		return ret;
+	}
+
+	return 0;
+}
+
+static void opengoodix_unregister_chardev(struct opengoodix_data *data)
+{
+	if (data->char_device) {
+		device_destroy(opengoodix_class, data->devt);
+		data->char_device = NULL;
+	}
+	if (data->cdev_added) {
+		cdev_del(&data->cdev);
+		data->cdev_added = false;
+	}
+	if (data->chrdev_region_allocated) {
+		unregister_chrdev_region(data->devt, 1);
+		data->chrdev_region_allocated = false;
+	}
 }
 
 static int opengoodix_probe(struct spi_device *spi)
 {
+	const struct acpi_device_id *match;
+	const struct opengoodix_profile *profile;
 	struct opengoodix_data *data;
 	struct device *dev = &spi->dev;
 	int ret;
 
-	dev_info(dev, "Probing Goodix SPI Sensor\n");
+	match = acpi_match_device(spi->dev.driver->acpi_match_table, dev);
+	if (!match)
+		return -ENODEV;
+	profile = (const struct opengoodix_profile *)match->driver_data;
+	if (!profile)
+		return -ENODEV;
+	if (!profile->transport_enabled && !enable_profile_only)
+		return -ENODEV;
 
-	/* Allocate driver context */
-	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
+	data = kzalloc(sizeof(*data), GFP_KERNEL);
 	if (!data)
 		return -ENOMEM;
 
+	kref_init(&data->refcount);
+	data->dev = get_device(dev);
+	if (!data->dev) {
+		kfree(data);
+		return -ENODEV;
+	}
 	data->spi = spi;
-	data->dev = dev;
-	mutex_init(&data->lock);
-	data->state = STATE_UNINITIALIZED;
-
-	/* Configure SPI Mode 0 (Standard for Goodix) */
-	spi->mode = SPI_MODE_0;
-	spi->bits_per_word = 8;
-	ret = spi_setup(spi);
-	if (ret)
-		return ret;
-
-	spi_set_drvdata(spi, data);
-	
-	/* Init Wait Queue & Fifo (4KB log buffer) */
-	init_waitqueue_head(&data->wq);
-	if (kfifo_alloc(&data->log_fifo, 4096, GFP_KERNEL))
-		return -ENOMEM;
+	data->profile = profile;
+	snprintf(data->instance_name, sizeof(data->instance_name),
+		 "%s-%s", DRIVER_NAME, dev_name(dev));
+	data->state = profile->transport_enabled ?
+		STATE_TRANSPORT_READY : STATE_PROFILE_ONLY;
+	mutex_init(&data->io_lock);
+	mutex_init(&data->read_lock);
+	init_waitqueue_head(&data->read_wq);
+	INIT_LIST_HEAD(&data->rx_frames);
+	atomic_set(&data->queued_frames, 0);
+	atomic_set(&data->irq_backpressure, 0);
 	spin_lock_init(&data->log_lock);
 
-	/* Allocate DMA-safe buffers */
-	data->tx_buf = devm_kzalloc(dev, SPI_BUF_SIZE, GFP_KERNEL);
-	data->rx_buf = devm_kzalloc(dev, SPI_BUF_SIZE, GFP_KERNEL);
-	if (!data->tx_buf || !data->rx_buf)
-		return -ENOMEM;
-
-	/* 1. Setup Character Device */
-	ret = alloc_chrdev_region(&data->devt, 0, 1, DRIVER_NAME);
-	if (ret < 0) {
-		kfifo_free(&data->log_fifo);
-		dev_err(dev, "Failed to allocate char dev region\n");
-		return ret;
+	data->tx_buf = kmalloc(SPI_MAX_COMMAND_SIZE, GFP_KERNEL);
+	data->rx_buf = kmalloc(SPI_MAX_FRAME_SIZE, GFP_KERNEL);
+	if (!data->tx_buf || !data->rx_buf) {
+		ret = -ENOMEM;
+		goto err_put;
 	}
 
-	cdev_init(&data->cdev, &opengoodix_fops);
-	data->cdev.owner = THIS_MODULE;
+	ret = kfifo_alloc(&data->log_fifo, LOG_FIFO_SIZE, GFP_KERNEL);
+	if (ret)
+		goto err_put;
+	data->log_fifo_allocated = true;
 
-	ret = cdev_add(&data->cdev, data->devt, 1);
-	if (ret < 0) {
-		dev_err(dev, "Failed to add cdev\n");
-		goto err_unregister_region;
-	}
+	ret = opengoodix_configure_profile(spi, profile);
+	if (ret)
+		goto err_put;
 
-	/* Handle class_create API change in kernel 6.4 */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
-	data->class = class_create(DRIVER_CLASS);
-#else
-	data->class = class_create(THIS_MODULE, DRIVER_CLASS);
-#endif
-	if (IS_ERR(data->class)) {
-		ret = PTR_ERR(data->class);
-		dev_err(dev, "Failed to create class\n");
-		goto err_del_cdev;
-	}
-
-	if (IS_ERR(device_create(data->class, dev, data->devt, NULL, DRIVER_NAME))) {
-		ret = PTR_ERR(data->class);
-		dev_err(dev, "Failed to create device node\n");
-		goto err_destroy_class;
-	}
-
-	/* 2. Setup Debugfs */
-	data->debugfs_dir = debugfs_create_dir(DRIVER_NAME, NULL);
-	debugfs_create_file("spi_log", 0400, data->debugfs_dir, data, &opengoodix_debugfs_fops);
-
-	/* 3. Setup Interrupts */
-	if (spi->irq > 0) {
-		dev_info(dev, "IRQ %d detected\n", spi->irq);
-		ret = devm_request_threaded_irq(dev, spi->irq, NULL,
-						opengoodix_irq_handler,
-						IRQF_ONESHOT,
-						DRIVER_NAME, data);
+	if (profile->transport_enabled) {
+		ret = opengoodix_setup_reset_gpio(data);
 		if (ret)
-			dev_err(dev, "Failed to request IRQ\n");
+			goto err_put;
+
+		if (spi->irq <= 0) {
+			dev_err(dev, "GXFP51A0 profile requires an ACPI IRQ\n");
+			ret = -EINVAL;
+			goto err_put;
+		}
+
+		ret = request_threaded_irq(spi->irq, NULL, opengoodix_irq_thread,
+					   IRQF_ONESHOT, DRIVER_NAME, data);
+		if (ret) {
+			dev_err(dev, "Failed to request sensor IRQ %d: %d\n",
+				spi->irq, ret);
+			goto err_put;
+		}
+		data->irq_requested = true;
+
+		ret = opengoodix_reset_device(data);
+		if (ret)
+			goto err_free_irq;
 	}
 
-	/* 4. Initialize Driver Engine and check device state */
-	mutex_lock(&data->lock);
+	ret = opengoodix_register_chardev(data);
+	if (ret)
+		goto err_free_irq;
 
-	ret = opengoodix_check_chip_state(data);
-	if (ret) {
-		data->state = STATE_ERROR;
-		dev_err(dev, "Failed to check chip state\n");
-		/* Don't fail probe, user might be able to fix via write/ioctl */
-	}
+	data->debugfs_dir = debugfs_create_dir(data->instance_name, NULL);
+	if (!IS_ERR_OR_NULL(data->debugfs_dir))
+		debugfs_create_file("spi_log", 0400, data->debugfs_dir, data,
+				    &opengoodix_debugfs_fops);
+	else
+		data->debugfs_dir = NULL;
 
-	if (data->state == STATE_BOOTLOADER)
-		opengoodix_load_firmware(data);
-
-	mutex_unlock(&data->lock);
-
-	dev_info(dev, "OpenGoodixSPI initialized. Current state: %d\n", data->state);
+	spi_set_drvdata(spi, data);
+	dev_info(dev,
+		 "OpenGoodixSPI bound profile '%s' (transport=%s, mode=0x%x, speed=%u Hz, IRQ=%d); no firmware or protocol probe was sent\n",
+		 profile->name,
+		 profile->transport_enabled ? "enabled" : "passive",
+		 spi->mode, spi->max_speed_hz, spi->irq);
 	return 0;
 
-err_destroy_class:
-	class_destroy(data->class);
-err_del_cdev:
-	cdev_del(&data->cdev);
-err_unregister_region:
-	unregister_chrdev_region(data->devt, 1);
-	debugfs_remove_recursive(data->debugfs_dir);
-	kfifo_free(&data->log_fifo);
+err_free_irq:
+	opengoodix_unregister_chardev(data);
+	if (data->irq_requested) {
+		free_irq(spi->irq, data);
+		data->irq_requested = false;
+	}
+err_put:
+	kref_put(&data->refcount, opengoodix_data_release);
 	return ret;
 }
 
@@ -636,27 +1055,38 @@ static void opengoodix_remove(struct spi_device *spi)
 {
 	struct opengoodix_data *data = spi_get_drvdata(spi);
 
-	dev_info(&spi->dev, "Removing OpenGoodixSPI driver\n");
+	if (!data)
+		return;
+
+	WRITE_ONCE(data->dead, true);
+	WRITE_ONCE(data->state, STATE_OFFLINE);
+	wake_up_interruptible(&data->read_wq);
+
+	if (data->irq_requested) {
+		free_irq(spi->irq, data);
+		data->irq_requested = false;
+	}
+
+	/* Drain any operation that passed its initial dead check before remove. */
+	mutex_lock(&data->read_lock);
+	mutex_lock(&data->io_lock);
+	mutex_unlock(&data->io_lock);
+	mutex_unlock(&data->read_lock);
 
 	debugfs_remove_recursive(data->debugfs_dir);
-	kfifo_free(&data->log_fifo);
-	device_destroy(data->class, data->devt);
-	class_destroy(data->class);
-	cdev_del(&data->cdev);
-	unregister_chrdev_region(data->devt, 1);
+	data->debugfs_dir = NULL;
+	opengoodix_unregister_chardev(data);
+	spi_set_drvdata(spi, NULL);
+
+	dev_info(&spi->dev, "OpenGoodixSPI transport removed\n");
+	kref_put(&data->refcount, opengoodix_data_release);
 }
 
-/*
- * ACPI Match Table
- * Note: "GXFP5187" is a common ID for Goodix sensors on Huawei laptops.
- * Check your cat /sys/bus/acpi/devices/.../modalias to confirm yours.
- */
 static const struct acpi_device_id opengoodix_acpi_match[] = {
-	{ "GXFP5187", 0 },
-	{ "GXFP3287", 0 },
-	{ "GXFP51A0", 0 },
-	{ "GXFP0000", 0 }, /* Generic fallback ID */
-	{ },
+	{ "GXFP51A0", (kernel_ulong_t)&profile_gxfp51a0 },
+	{ "GXFP5187", (kernel_ulong_t)&profile_gxfp5187 },
+	{ "GXFP3287", (kernel_ulong_t)&profile_gxfp3287 },
+	{ }
 };
 MODULE_DEVICE_TABLE(acpi, opengoodix_acpi_match);
 
@@ -676,9 +1106,45 @@ static struct spi_driver opengoodix_driver = {
 	.id_table = opengoodix_spi_id,
 };
 
-module_spi_driver(opengoodix_driver);
+static int __init opengoodix_init(void)
+{
+	int ret;
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+	opengoodix_class = class_create(DRIVER_CLASS);
+#else
+	opengoodix_class = class_create(THIS_MODULE, DRIVER_CLASS);
+#endif
+	if (IS_ERR(opengoodix_class)) {
+		ret = PTR_ERR(opengoodix_class);
+		opengoodix_class = NULL;
+		return ret;
+	}
+
+	ret = spi_register_driver(&opengoodix_driver);
+	if (ret) {
+		class_destroy(opengoodix_class);
+		opengoodix_class = NULL;
+		return ret;
+	}
+
+	return 0;
+}
+
+static void __exit opengoodix_exit(void)
+{
+	spi_unregister_driver(&opengoodix_driver);
+	class_destroy(opengoodix_class);
+	opengoodix_class = NULL;
+}
+
+module_init(opengoodix_init);
+module_exit(opengoodix_exit);
 
 MODULE_AUTHOR("OpenGoodixSPI Contributors");
-MODULE_DESCRIPTION("Experimental Goodix SPI Fingerprint Driver");
+MODULE_DESCRIPTION("OpenGoodixSPI multi-profile Goodix SPI transport driver");
+MODULE_VERSION(DRIVER_VERSION);
+MODULE_INFO(driver_serial, DRIVER_SERIAL_NUMBER);
+MODULE_INFO(release_id, DRIVER_RELEASE_ID);
+MODULE_INFO(build_id, OPENGOODIX_BUILD_ID);
 MODULE_LICENSE("GPL");
-MODULE_VERSION("0.1.0");
