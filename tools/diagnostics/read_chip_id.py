@@ -11,7 +11,10 @@ import time
 
 from pathlib import Path
 
-from device import resolve_device
+try:
+    from .device import resolve_device
+except ImportError:
+    from device import resolve_device
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "protocol"))
 
