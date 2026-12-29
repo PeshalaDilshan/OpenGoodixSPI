@@ -102,7 +102,7 @@ class MilanProtocolTests(unittest.TestCase):
             parse_gxfp51a0_sensor_serial(bytes(63))
 
     def test_rejects_non_printable_serial_prefix(self):
-        otp = b"TEST\x01" + bytes(58)
+        otp = b"TEST\x01" + bytes(59)
         with self.assertRaisesRegex(ProtocolError, "printable ASCII"):
             parse_gxfp51a0_sensor_serial(otp)
 
