@@ -121,6 +121,11 @@ def build_nop() -> bytes:
     return build_command(0x00, b"\x00\x00\x00\x00", no_checksum=True)
 
 
+def build_driver_install() -> bytes:
+    """Set the documented GXFP51A0 host driver state to installed."""
+    return build_command(0x96, b"\x01\x00")
+
+
 def build_chip_id_read() -> bytes:
     """Read four bytes from sensor register 0x0000 (observed GXFP51A0 form)."""
     return build_command(0x82, b"\x00\x00\x00\x04\x00")
