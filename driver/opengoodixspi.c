@@ -579,12 +579,17 @@ static ssize_t opengoodix_read(struct file *file, char __user *user_buf,
 				enable_irq(data->spi->irq);
 			return copied;
 		}
+		if (READ_ONCE(data->state) == STATE_ERROR) {
+			mutex_unlock(&data->read_lock);
+			return -EIO;
+		}
 		mutex_unlock(&data->read_lock);
 
 		if (file->f_flags & O_NONBLOCK)
 			return -EAGAIN;
 		ret = wait_event_interruptible(data->read_wq,
 				atomic_read(&data->queued_frames) > 0 ||
+				READ_ONCE(data->state) == STATE_ERROR ||
 				READ_ONCE(data->dead));
 		if (ret)
 			return ret;
@@ -643,6 +648,8 @@ static __poll_t opengoodix_poll(struct file *file, poll_table *wait)
 		return EPOLLHUP | EPOLLERR;
 	if (atomic_read(&data->queued_frames) > 0)
 		mask |= EPOLLIN | EPOLLRDNORM;
+	if (READ_ONCE(data->state) == STATE_ERROR)
+		mask |= EPOLLERR;
 	return mask;
 }
 
