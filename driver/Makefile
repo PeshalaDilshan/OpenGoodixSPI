@@ -8,7 +8,7 @@ MODULE_VERSION := 0.3.1
 obj-m += $(MODULE_NAME).o
 
 BUILD_ID ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo source-archive)
-ccflags-y := -I$(src) -Wall -Wextra -DOPENGOODIX_BUILD_ID=\\\"$(BUILD_ID)\\\"
+ccflags-y := -I$(src) -Wall -Wextra -DOPENGOODIX_BUILD_ID=\"$(BUILD_ID)\"
 
 all: modules
 
