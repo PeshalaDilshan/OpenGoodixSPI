@@ -6,7 +6,10 @@ import os
 import struct
 import sys
 
-from device import resolve_device
+try:
+    from .device import resolve_device
+except ImportError:
+    from device import resolve_device
 
 DEVICE = None
 IOCTL_GET_STATE = 0x80044701
