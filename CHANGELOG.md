@@ -5,6 +5,7 @@ All notable project changes are recorded here. This project follows Semantic Ver
 ## [0.3.1] - Unreleased
 
 ### Added
+- README banner and theme-aware project-status dashboard.
 - Stable OpenGoodixSPI driver-line serial OGS-000001.
 - Per-device sysfs identity fields for driver serial, version, build ID and selected hardware profile.
 - Multi-device-safe shared Linux device class and unique per-instance device nodes.
@@ -14,6 +15,7 @@ All notable project changes are recorded here. This project follows Semantic Ver
 - GXFP51A0-only OTP serial diagnostic with masked output by default.
 
 ### Changed
+- Relocated the historical Goodix Windows reference bundle into `research/` without changing its tracked file contents.
 - Reorganized protocol code, diagnostics, tests and documentation by responsibility.
 - Promoted module/package version to 0.3.1.
 - Embedded the Git source revision as a module build ID when available.
