@@ -265,7 +265,18 @@ Pull requests must:
 - Keep the final report concise: summarize changed files, validation performed,
   known limitations, and the resulting commit/branch when available.
 
-## 11. Source of truth
+## 11. Ponytail engineering workflow
+
+For coding, debugging, refactoring, implementation planning, and code review,
+follow the repository-local Ponytail skill at
+`.agents/skills/ponytail/SKILL.md`. Its default intensity is **full**.
+Use the user's requested intensity when specified.
+
+Ponytail requires the smallest complete solution, but it must not weaken this
+file's hardware safety, validation, privacy, security, licensing, ABI, or branch
+requirements. This file remains authoritative when a conflict exists.
+
+## 12. Source of truth
 
 When instructions or claims conflict, use this precedence:
 1. Explicit user direction for the current task, unless unsafe or unlawful.
