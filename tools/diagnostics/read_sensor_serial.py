@@ -143,6 +143,9 @@ def main() -> int:
 
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
+    if args.show_full and os.geteuid() != 0:
+        print("--show-full requires root; use the masked default otherwise.", file=sys.stderr)
+        return 1
 
     try:
         device_path = resolve_device(args.device)
