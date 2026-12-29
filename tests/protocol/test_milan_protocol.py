@@ -5,6 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.protocol.milan_protocol import (
+    build_command,
     ProtocolError,
     build_chip_id_read,
     build_firmware_version_read,
@@ -65,13 +66,11 @@ class MilanProtocolTests(unittest.TestCase):
         self.assertEqual(frame.body[0], 0xAF)
 
     def test_no_ack_builder_uses_plus_one_checksum(self):
-        from milan_protocol import build_command
         packet = build_command(0x01, b"\x00")
         ordinary = (0xAA - sum(packet[:-1])) & 0xFF
         self.assertEqual(packet[-1], (ordinary + 1) & 0xFF)
 
     def test_host_command_policy_blocks_provisioning_and_firmware_groups(self):
-        from milan_protocol import build_command
         for command in (0xE0, 0xE4, 0xF0, 0xFE, 0xFF):
             with self.subTest(command=command):
                 packet = build_command(command, b"\x00")
