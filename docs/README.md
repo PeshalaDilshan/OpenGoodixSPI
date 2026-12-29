@@ -1,5 +1,10 @@
 # Documentation
 
+## Project visuals
+
+- [Project banner](assets/banner.svg)
+- [Project status dashboard](assets/project-status.svg)
+
 ## Architecture and development
 
 - [Driver architecture and character-device ABI](architecture/DRIVER_ARCHITECTURE.md)
