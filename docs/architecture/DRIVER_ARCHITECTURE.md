@@ -53,7 +53,7 @@ Malformed headers are rejected before trusting their length. No speculative read
 
 ## Identity metadata
 
-The stable driver-line serial is OGS-000001. Driver version and release ID identify the software release; build_id identifies the Git source revision used at compilation. These values are available through module metadata and the per-device sysfs attributes. Sensor OTP serials are separate, device-specific identifiers and are not read, stored or exposed by the kernel transport.
+The stable driver-line serial is OGS-000001. Driver version and release ID identify the software release; build_id identifies the Git source revision used at compilation. These values are available through module metadata and the per-device sysfs attributes. Sensor OTP serials are separate, device-specific identifiers. The kernel does not parse or expose them; the GXFP51A0-only user-space diagnostic reads the documented serial prefix after checking the active profile, and the kernel redacts OTP response bytes from debugfs.
 
 ## Concurrency and lifetime rules
 
