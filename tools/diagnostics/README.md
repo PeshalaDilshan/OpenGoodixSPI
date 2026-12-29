@@ -13,3 +13,25 @@ multiple sensors are bound, pass an explicit --device path, for example:
     sudo python3 tools/diagnostics/get_state.py --device /dev/opengoodixspi-spi0.0
 
 Use only with hardware whose profile is explicitly supported. Treat raw frames and device logs as sensitive. Do not attach unredacted OTP, firmware or credential material to public issues.
+
+
+## GXFP51A0 sensor serial
+
+Read the serial prefix from the GXFP51A0 / GF3658 ST411 64-byte OTP block:
+
+```sh
+sudo python3 tools/diagnostics/read_sensor_serial.py
+```
+
+The command checks profile ID 0x5100 and transport state before sending the
+documented read-only 0xA6 OTP request. The serial is masked by default. Use
+`--show-full` only when the full device-identifying value is genuinely needed:
+
+```sh
+sudo python3 tools/diagnostics/read_sensor_serial.py --show-full
+```
+
+For systems with multiple sensors, select an instance explicitly with
+`--device /dev/opengoodixspi-spi0.0`. The complete OTP block is never printed
+or written to a file. This command is not applicable to passive or unqualified
+profiles.
