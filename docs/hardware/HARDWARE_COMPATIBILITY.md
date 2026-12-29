@@ -9,7 +9,7 @@ Goodix fingerprint modules are not interchangeable by vendor name or even by sen
 | GXFP51A0 | Direct SPI + GPIO IRQ/reset | Active transport profile | ST411 firmware path; mode 0 + SPI_CS_HIGH; active-high reset. |
 | GXFP5187 | Direct SPI + GPIO | Profile-only | Separate working libfprint TOD implementation and board-specific reset/PSK details. |
 | GXFP3287 | Reported SPI family | Profile-only | No validated OpenGoodixSPI profile yet. |
-| GXFP0000 | Unknown | Passive fallback only | No SPI command or reset operation enabled. |
+| GXFP0000 | Unknown | Not registered | Do not bind until its ACPI resources and host interface are identified. |
 | GXFP51B7 | EC/MMIO mailbox | Unsupported by this SPI driver | Host does not enumerate a conventional SPI slave for this ACPI device. |
 | GDIX51C0 | SPI through a different host-facing MCU | Not registered | Shares 0x2504 / ChicagoHS sensor identity but not necessarily the MCU or firmware contract. |
 | GXFP5A8B | Reported SPI | Research only | Independent bring-up is incomplete; do not infer GXFP51A0 compatibility. |
