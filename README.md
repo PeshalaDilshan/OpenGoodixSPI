@@ -24,7 +24,7 @@ The first active profile is GXFP51A0 / GF3658 ST411:
 | ACPI ID / family | Status | Notes |
 |---|---|---|
 | GXFP51A0 | Active transport profile | ST411 / ChicagoHS path; physical validation of this kernel module remains required. |
-| GXFP5187 | Profile-only | Separate board, MCU, reset and matcher behaviour. |
+| GXFP5187 | Registered passive profile | Opt-in only; no validated transport settings yet. |
 | GXFP3287 | Profile-only | No validated OpenGoodixSPI profile. |
 | GXFP0000 | Profile-only | Passive fallback; no active commands. |
 | GXFP51B7 | Unsupported by this SPI driver | EC/MMIO mailbox architecture, not a host-facing SPI slave. |
