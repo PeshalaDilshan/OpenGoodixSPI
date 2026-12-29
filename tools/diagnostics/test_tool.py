@@ -80,8 +80,8 @@ def main() -> int:
     try:
         device_path = resolve_device(args.device)
         fd = os.open(device_path, os.O_RDWR | os.O_NONBLOCK)
-    except OSError as exc:
-        print(f"Cannot open {device_path if "device_path" in locals() else args.device}: {exc}", file=sys.stderr)
+    except (OSError, RuntimeError) as exc:
+        print(f"Cannot open {args.device or 'auto-discovery'}: {exc}", file=sys.stderr)
         return 1
 
     try:
