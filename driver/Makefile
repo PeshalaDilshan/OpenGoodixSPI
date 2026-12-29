@@ -3,10 +3,12 @@
 KERNEL_VERSION := $(shell uname -r)
 KERNEL_DIR ?= /lib/modules/$(KERNEL_VERSION)/build
 MODULE_NAME := opengoodixspi
-MODULE_VERSION := 0.3.0
+MODULE_VERSION := 0.3.1
 
 obj-m += $(MODULE_NAME).o
-ccflags-y := -I$(src) -Wall -Wextra
+
+BUILD_ID ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo source-archive)
+ccflags-y := -I$(src) -Wall -Wextra -DOPENGOODIX_BUILD_ID=\\\"$(BUILD_ID)\\\"
 
 all: modules
 
