@@ -6,6 +6,8 @@ OpenGoodixSPI is an experimental Linux kernel transport driver for Goodix SPI fi
 
 ## Current implementation
 
+The profile registry currently contains GXFP51A0 (active transport), GXFP5187 (passive/unqualified) and GXFP3287 (passive/unqualified). Passive profiles are not bound by default; set `enable_profile_only=1` only when intentionally testing profile discovery. A passive profile does not configure SPI, acquire reset GPIO, request IRQs or exchange packets.
+
 The first active profile is GXFP51A0 / GF3658 ST411:
 
 - Mode 0, 8 bits per word, SPI_CS_HIGH, initially qualified at 1 MHz.
