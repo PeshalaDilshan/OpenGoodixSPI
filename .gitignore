@@ -23,3 +23,10 @@ htmlcov/
 .idea/
 .env
 .env.*
+
+# Local device captures and reverse-engineering output
+sensor-frame*.bin
+*.fw_extracted
+*_entropy_0x*.bin
+*.spi.log
+*.capture
