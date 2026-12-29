@@ -15,6 +15,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "protocol"))
 
+from device import resolve_device
+
 from milan_protocol import (
     ProtocolError,
     build_outer_header,
@@ -22,7 +24,7 @@ from milan_protocol import (
     validate_host_command,
 )
 
-DEVICE_PATH = "/dev/opengoodixspi"
+DEVICE_PATH = None
 IOCTL_GET_STATE = 0x80044701
 IOCTL_RESET = 0x00004702
 STATE_MAP = {
@@ -76,9 +78,10 @@ def main() -> int:
         parser.error("--timeout must be positive")
 
     try:
-        fd = os.open(args.device, os.O_RDWR | os.O_NONBLOCK)
+        device_path = resolve_device(args.device)
+        fd = os.open(device_path, os.O_RDWR | os.O_NONBLOCK)
     except OSError as exc:
-        print(f"Cannot open {args.device}: {exc}", file=sys.stderr)
+        print(f"Cannot open {device_path if "device_path" in locals() else args.device}: {exc}", file=sys.stderr)
         return 1
 
     try:
