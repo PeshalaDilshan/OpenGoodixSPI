@@ -11,6 +11,7 @@ from tools.protocol.milan_protocol import (
     build_firmware_version_read,
     build_nop,
     build_sensor_otp_read,
+    build_driver_install,
     parse_gxfp51a0_sensor_serial,
     build_outer_header,
     parse_frame,
@@ -89,6 +90,13 @@ class MilanProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(ProtocolError, "inner Goodix command length"):
             parse_frame(bytes(raw))
 
+
+
+    def test_driver_install_known_vector(self):
+        self.assertEqual(
+            build_driver_install(),
+            bytes.fromhex("96 03 00 01 00 10"),
+        )
 
     def test_sensor_otp_read_known_vector(self):
         self.assertEqual(build_sensor_otp_read(), bytes.fromhex("a6 03 00 00 00 01"))
