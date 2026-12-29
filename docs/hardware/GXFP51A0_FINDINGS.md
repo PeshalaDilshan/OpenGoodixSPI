@@ -40,6 +40,16 @@ The reported working GXFP51A0 Linux bring-up uses:
 
 SPI_CS_HIGH is a target-specific Linux observation, although the ACPI resource declares active-low chip select. Do not apply it indiscriminately to GXFP5187, GXFP3287 or other parts.
 
+## Cross-board reference findings
+
+A separate 2021 WRTB-WXX9 MateBook 13 report in the GodsQuantum reference repository records SPI1/CS0, mode 0, 8-bit, four-wire operation, GPIO48 as an active-high level-triggered readiness line, GPIO264 as reset, and a 10 MHz ACPI frequency. Its driver README separately reports 1 MHz validation. These values must remain board-qualified observations: the difference does not justify changing OpenGoodixSPI's current 1 MHz profile.
+
+The reference receive path waits for the GPIO48 level, reads exactly the four-byte outer header and then exactly the announced body, and stops after an all-FF header. It also documents ACK and response frames arriving within one asserted IRQ-level window. OpenGoodixSPI implements bounded exact-length reads and an asserted-line drain attempt; target IRQ-controller support for IRQCHIP_STATE_LINE_LEVEL remains a hardware qualification item.
+
+A later FDT-down report documents a valid 0x32 ACK followed by a separate 20-byte report tagged 0x32 on one 2020 board, while another path expected 0x36. This is a userspace protocol research item, not a reason to relax kernel frame validation or accept ACK-only completion.
+
+See [GXFP51A0 external reference reassessment](GXFP51A0_EXTERNAL_REFERENCE.md) for source links, evidence boundaries and additional detail.
+
 ## Protocol corrections
 
 The Goodix Milan-SPI framing has two layers.
