@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 390" role="img" aria-labelledby="title desc">
+  <title id="title">OpenGoodixSPI project status</title>
+  <desc id="desc">One transport-enabled profile, two passive profiles, four Python CI versions, kernel module build with W=1. Hardware qualification and fingerprint authentication are not complete.</desc>
+  <style>
+    :root{--bg:#fff;--fg:#1f2328;--muted:#59636e;--track:#d1d9e0;--panel:#f6f8fa;--panel2:#fff;--line:#d8dee4;--green:#1a7f37;--green-soft:#dafbe1;--green-text:#116329;--amber-soft:#fff8c5;--amber-text:#7d4e00;--gray-soft:#eaeef2;--gray-text:#59636e;--blue-soft:#ddf4ff;--blue-text:#0550ae}
+    @media(prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#a0a9b3;--track:#3d444d;--panel:#161b22;--panel2:#0d1117;--line:#30363d;--green:#3fb950;--green-soft:#11351b;--green-text:#56d364;--amber-soft:#3d2e00;--amber-text:#eac54f;--gray-soft:#30363d;--gray-text:#a0a9b3;--blue-soft:#102a43;--blue-text:#79c0ff}}
+    text{font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;fill:var(--fg)}
+    .heading{font-size:19px;font-weight:650}
+    .sub{font-size:12px;fill:var(--muted)}
+    .metric{font-size:27px;font-weight:700;font-variant-numeric:tabular-nums}
+    .metric-label{font-size:11px;fill:var(--muted);font-weight:600;letter-spacing:.5px}
+    .section{font-size:12px;font-weight:700;letter-spacing:.6px;fill:var(--muted)}
+    .name{font-size:14px;font-weight:600}
+    .detail{font-size:12px;fill:var(--muted)}
+    .pill{font-size:11px;font-weight:700;text-anchor:middle}
+    .good{fill:var(--green-soft)}.good-t{fill:var(--green-text)}
+    .warn{fill:var(--amber-soft)}.warn-t{fill:var(--amber-text)}
+    .neutral{fill:var(--gray-soft)}.neutral-t{fill:var(--gray-text)}
+    .blue{fill:var(--blue-soft)}.blue-t{fill:var(--blue-text)}
+  </style>
+  <rect width="980" height="390" rx="12" fill="var(--bg)" stroke="var(--line)"/>
+  <rect x="1" y="1" width="978" height="93" rx="11" fill="var(--panel)"/>
+  <text class="heading" x="22" y="32">Project status</text>
+  <text class="sub" x="22" y="53">OpenGoodixSPI · development series 0.3.1 · experimental transport</text>
+  <rect x="824" y="17" width="132" height="27" rx="7" class="warn"/>
+  <text class="pill warn-t" x="890" y="35">IN DEVELOPMENT</text>
+  <g>
+    <rect x="22" y="109" width="296" height="86" rx="9" fill="var(--panel2)" stroke="var(--line)"/>
+    <text class="metric" x="42" y="151">1</text>
+    <text class="metric-label" x="42" y="174">ACTIVE TRANSPORT PROFILE</text>
+    <rect x="236" y="128" width="62" height="24" rx="6" class="good"/>
+    <text class="pill good-t" x="267" y="144">ACTIVE</text>
+  </g>
+  <g>
+    <rect x="342" y="109" width="296" height="86" rx="9" fill="var(--panel2)" stroke="var(--line)"/>
+    <text class="metric" x="362" y="151">2</text>
+    <text class="metric-label" x="362" y="174">PASSIVE / UNQUALIFIED PROFILES</text>
+    <rect x="546" y="128" width="72" height="24" rx="6" class="neutral"/>
+    <text class="pill neutral-t" x="582" y="144">PASSIVE</text>
+  </g>
+  <g>
+    <rect x="662" y="109" width="296" height="86" rx="9" fill="var(--panel2)" stroke="var(--line)"/>
+    <text class="metric" x="682" y="151">4</text>
+    <text class="metric-label" x="682" y="174">PYTHON CI VERSIONS</text>
+    <rect x="866" y="128" width="72" height="24" rx="6" class="good"/>
+    <text class="pill good-t" x="902" y="144">MATRIX</text>
+  </g>
+  <text class="section" x="22" y="226">HARDWARE PROFILE REGISTRY</text>
+  <g>
+    <text class="name" x="22" y="256">GXFP51A0</text>
+    <text class="detail" x="156" y="256">GF3658 / ST411 transport path</text>
+    <rect x="824" y="239" width="132" height="24" rx="6" class="good"/>
+    <text class="pill good-t" x="890" y="255">TRANSPORT ENABLED</text>
+  </g>
+  <path d="M22 271H958" stroke="var(--line)"/>
+  <g>
+    <text class="name" x="22" y="295">GXFP5187</text>
+    <text class="detail" x="156" y="295">No active transport settings</text>
+    <rect x="824" y="278" width="132" height="24" rx="6" class="neutral"/>
+    <text class="pill neutral-t" x="890" y="294">PASSIVE</text>
+  </g>
+  <path d="M22 310H958" stroke="var(--line)"/>
+  <g>
+    <text class="name" x="22" y="334">GXFP3287</text>
+    <text class="detail" x="156" y="334">No active transport settings</text>
+    <rect x="824" y="317" width="132" height="24" rx="6" class="neutral"/>
+    <text class="pill neutral-t" x="890" y="333">PASSIVE</text>
+  </g>
+  <rect x="22" y="353" width="936" height="25" rx="6" class="warn"/>
+  <text x="34" y="370" class="detail warn-t">CI build and offline tests pass; physical board qualification and end-to-end fingerprint authentication remain pending.</text>
+</svg>
