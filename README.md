@@ -74,13 +74,14 @@ diagnostic output.
     │   ├── architecture/        # Kernel boundary and character-device ABI
     │   ├── development/         # Roadmap and engineering process
     │   └── hardware/            # Compatibility and reverse-engineering findings
+    ├── research/              # Archived reverse-engineering tools and notes
     ├── tests/
     │   └── protocol/            # Offline protocol unit tests
     └── tools/
         ├── diagnostics/         # Hardware-facing diagnostic commands
         └── protocol/            # Offline packet codec and validators
 
-Start at [the documentation index](docs/README.md).
+Start at [the documentation index](docs/README.md). See [CHANGELOG.md](CHANGELOG.md) for changes, [CITATION.cff](CITATION.cff) for citation metadata, [research/](research/README.md) for archived investigations and [the third-party material policy](docs/legal/THIRD_PARTY_MATERIAL.md) for distribution restrictions.
 
 ## Build
 
