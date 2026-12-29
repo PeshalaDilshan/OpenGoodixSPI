@@ -14,4 +14,4 @@ Use `tools/diagnostics/` for the supported, bounded transport diagnostics and `t
 
 ## Vendor reference material
 
-The root-level `FingerPrint_driver_1.1.124.12/` directory is an unmodified third-party Windows driver reference bundle. It is not OpenGoodixSPI source, is not required to build or test this project, and must not be included in release archives or packages. See the third-party material policy before publishing or distributing copies.
+The `FingerPrint_driver_1.1.124.12/` directory is retained under this research folder as an unmodified third-party Windows driver reference bundle. It is not OpenGoodixSPI source and is not required to build or test this project. Its own `README.md` records the redistribution restriction and the directory is excluded from source-release archives. See the [third-party material policy](../docs/legal/THIRD_PARTY_MATERIAL.md) before publishing or distributing copies.
