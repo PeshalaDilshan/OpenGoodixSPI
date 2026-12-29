@@ -1,4 +1,4 @@
-# Offline protocol tests
+# Offline test suite
 
 Run from the repository root:
 
@@ -6,4 +6,4 @@ Run from the repository root:
 make test
 ~~~
 
-These tests validate packet builders and parsers against public, documented wire vectors. They do not access the sensor and do not establish hardware compatibility.
+These tests validate protocol packet builders/parsers and multi-instance device-node discovery. They do not access a physical sensor and do not establish hardware compatibility.
